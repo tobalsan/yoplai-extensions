@@ -1,6 +1,6 @@
 import type { Answers, FormView } from "./model.js";
 
-type PageData = { form: FormView; token?: string; apiBase: string; theme?: "light" | "dark" | null };
+type PageData = { form: FormView; token?: string; theme?: "light" | "dark" | null };
 
 export function renderFormPage(data: PageData): string {
   const bootstrap = JSON.stringify(data).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
@@ -84,7 +84,8 @@ function boot() {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(`${data.apiBase}/${operation}`, { method: "POST", credentials: "omit", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: JSON.stringify({ ...body, token: data.token }), signal: controller.signal });
+      const apiBase = location.pathname.replace(/\/$/, "");
+      const response = await fetch(`${apiBase}/${operation}`, { method: "POST", credentials: "omit", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: JSON.stringify({ ...body, token: data.token }), signal: controller.signal });
       const result = await response.json();
       if (response.status === 409 && result.answers) { lock(result.answers); return result; }
       if (!response.ok || !result.ok) throw new Error(result.error || `Could not save (${response.status})`);

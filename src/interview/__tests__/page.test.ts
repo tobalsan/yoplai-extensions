@@ -47,15 +47,22 @@ async function setup() {
     ],
   }, context);
   const url = opened.link!;
-  async function open() {
-    const response = await app.request(new URL(url).pathname);
+  async function open(prefix = "") {
+    const pageUrl = new URL(url);
+    const storedPath = pageUrl.pathname;
+    pageUrl.pathname = prefix + storedPath;
+    const response = await app.request(storedPath);
     const dom = new JSDOM(await response.text(), {
-      url, runScripts: "dangerously",
+      url: pageUrl.href, runScripts: "dangerously",
       beforeParse(window) {
         Object.defineProperty(window, "marked", { value: marked });
         Object.defineProperty(window, "DOMPurify", { value: createDOMPurify(window as unknown as Parameters<typeof createDOMPurify>[0]) });
         Object.defineProperty(window, "AbortController", { value: AbortController });
-        Object.defineProperty(window, "fetch", { value: (input: string, init: RequestInit) => app.request(new URL(input, url).pathname, init) });
+        Object.defineProperty(window, "fetch", { value: (input: string, init: RequestInit) => {
+          const operationPath = new URL(input, pageUrl).pathname;
+          if (!operationPath.startsWith(`${prefix}${storedPath}/`)) return new Response(null, { status: 404 });
+          return app.request(operationPath.slice(prefix.length), init);
+        } });
       },
     });
     windows.push(dom);
@@ -114,6 +121,20 @@ test("Save draft retains chosen options, Other, notes and free text when reopene
   expect(reopened.querySelector<HTMLInputElement>('[data-question="signals"] input[value="__other__"]')?.checked).toBe(true);
   expect(reopened.querySelector<HTMLInputElement>('input[data-other="signals"]')?.value).toBe("Latency");
   expect(reopened.querySelector<HTMLTextAreaElement>('textarea[data-question="reason"]')?.value).toBe("Keep rollout reversible");
+});
+
+test("a proxied interview saves drafts through the page's loaded path", async () => {
+  const h = await setup();
+  const prefix = "/api/relay/extension-views/test-handle";
+  const dom = await h.open(prefix);
+  const document = dom.window.document;
+  const reason = document.querySelector<HTMLTextAreaElement>('textarea[data-question="reason"]')!;
+  reason.value = "Try a pilot first";
+  reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  document.querySelector<HTMLButtonElement>("#save-draft")!.click();
+  await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Draft saved"));
+  const reopened = (await h.open(prefix)).window.document;
+  expect(reopened.querySelector<HTMLTextAreaElement>('textarea[data-question="reason"]')?.value).toBe("Try a pilot first");
 });
 
 test("Submit locks the stored answers, including in an older tab, without waking twice", async () => {

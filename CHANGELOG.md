@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- Interview drafts, submissions, and question assistance use the loaded page path, so they work inside a linked-gateway chat frame (ALG-844).
 - MCP tool discovery reads every catalog page, making tools beyond the first page available to agents (ALG-819).
 
 - MCP OAuth refresh timeouts and network errors log warnings and leave connections available for the next attempt. Refused grants still log errors and can require reconnecting (ALG-740).
