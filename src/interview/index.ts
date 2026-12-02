@@ -19,6 +19,9 @@ export type InterviewHost = {
   getConfig(): Config; getDataDir(): string; getAgent(id: string): Agent | undefined;
   pageRoutePrefix?: string; supportsFrameViews?: boolean; canUserAccessAgent?(userId: string, agentId: string): Promise<boolean>;
   runAgent(params: InterviewRunParams): Promise<RunResult>; deleteSession(agentId: string, sessionId: string): void;
+  submitExtensionInput?(input: {
+    agentId: string; owner: string; label: string; target: "main" | { threadId: string }; requestId: string; text: string;
+  }): Promise<{ status: "admitted"; duplicate: boolean } | { status: "not_durable" }>;
   resetSession?(agentId: string, sessionId: string, userId?: string): Promise<void>;
   getDeliverySink(id: string): ((input: { agent: Agent; destination: Origin["destination"]; text: string }) => Promise<void>) | undefined;
   logger: { error(message: string, error?: unknown): void; warn(message: string): void };
@@ -78,16 +81,27 @@ export function createInterviewExtension() {
     if (waking.has(form.id)) return;
     waking.add(form.id);
     try {
-    try { await deliver(form, `${form.title}\n${answerText(form)}`.slice(0, 1500)); }
-    catch (error) { host.logger.error("Interview recap delivery failed", error); }
-    const result = await host.runAgent({
-      agentId: form.agentId, sessionId: form.sessionId, sessionOwnerId: form.sessionOwnerId,
-      userId: form.ownerUserId === "local" ? undefined : form.ownerUserId, requesterId: form.requesterId, origin: form.origin,
-      source: "interview", message: `Interview submitted: ${form.title} (${form.id})\n${answerText(form)}`,
-      onDeferredResult: async (outcome) => { if ("result" in outcome) await deliver(form, outcome.result.payloads.map((p) => p.text ?? "").join("\n")); },
-    });
-    form.wake = "done"; form.updatedAt = Date.now(); store.put(form);
-    if (!result.meta.queued) await deliver(form, result.payloads.map((p) => p.text ?? "").join("\n"));
+      const answers = answerText(form);
+      const message = `Interview submitted: ${form.title} (${form.id})\n${answers}`;
+      const target = form.sessionId === "durable-main" ? "main"
+        : form.sessionId.startsWith("thread:") ? { threadId: form.sessionId.slice("thread:".length) } : undefined;
+      const admission = !form.origin && target && await host.submitExtensionInput?.({
+        agentId: form.agentId, owner: form.ownerUserId, label: "Interview", target,
+        requestId: `interview:${form.id}`, text: message,
+      });
+      let result: RunResult | undefined;
+      if (!admission || admission.status !== "admitted") {
+        try { await deliver(form, `${form.title}\n${answers}`.slice(0, 1500)); }
+        catch (error) { host.logger.error("Interview recap delivery failed", error); }
+        result = await host.runAgent({
+          agentId: form.agentId, sessionId: form.sessionId, sessionOwnerId: form.sessionOwnerId,
+          userId: form.ownerUserId === "local" ? undefined : form.ownerUserId, requesterId: form.requesterId, origin: form.origin,
+          source: "interview", message,
+          onDeferredResult: async (outcome) => { if ("result" in outcome) await deliver(form, outcome.result.payloads.map((p) => p.text ?? "").join("\n")); },
+        });
+      }
+      form.wake = "done"; form.updatedAt = Date.now(); store.put(form);
+      if (result && !result.meta.queued) await deliver(form, result.payloads.map((p) => p.text ?? "").join("\n"));
     } finally { waking.delete(form.id); }
   }
   const schema = (value: z.ZodTypeAny) => zodToJsonSchema(value, { $refStrategy: "none" }) as Record<string, unknown>;
