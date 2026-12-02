@@ -16,7 +16,7 @@ const questions = [
 ];
 const answers = { release: { selected: ["Pilot"], note: "Measure adoption" }, reason: { text: "Keep rollout reversible" } };
 
-async function setup(directory?: string) {
+async function setup(directory?: string, submitExtensionInput?: InterviewHost["submitExtensionInput"]) {
   const dataDir = directory ?? await fs.mkdtemp(path.join(os.tmpdir(), "interview-test-"));
   if (!directory) directories.push(dataDir);
   const agent = { id: "guide", extensions: { interview: {} } };
@@ -26,7 +26,7 @@ async function setup(directory?: string) {
   const ctx = {
     getConfig: () => config, getDataDir: () => dataDir, getAgent: () => agent,
     pageRoutePrefix: "/x/interview", supportsFrameViews: true,
-    canUserAccessAgent: vi.fn(async () => true), runAgent, deleteSession: vi.fn(), resetSession: vi.fn(async () => {}),
+    canUserAccessAgent: vi.fn(async () => true), runAgent, submitExtensionInput, deleteSession: vi.fn(), resetSession: vi.fn(async () => {}),
     getDeliverySink: () => sink, logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   };
   const extension = createInterviewExtension();
@@ -43,6 +43,94 @@ async function setup(directory?: string) {
   const wait = (id: string, waitSeconds = 0) => tools.find((tool) => tool.name === "interview_wait")!.execute({ id, waitSeconds }, context);
   return { dataDir, ctx, extension, app, ask, wait, runAgent, sink, context, config, agent, tools, viewer: (value: unknown) => { viewer = value; } };
 }
+
+async function submitForm(app: Hono, link: string) {
+  const pathname = new URL(link).pathname;
+  const html = await (await app.request(pathname)).text();
+  const token = JSON.parse(html.match(/<script id="interview-bootstrap" type="application\/json">([^]*?)<\/script>/)![1]).token;
+  return app.request(`${pathname}/submit`, { method: "POST", body: JSON.stringify({ token, answers }) });
+}
+
+test.each([
+  ["durable-main", "main"],
+  ["thread:private-release", { threadId: "private-release" }],
+] as const)("a late web submit in %s admits the answers through the extension host", async (sessionId, target) => {
+  const submitExtensionInput = vi.fn<NonNullable<InterviewHost["submitExtensionInput"]>>(async () => ({ status: "admitted", duplicate: false }));
+  const h = await setup(undefined, submitExtensionInput);
+  const ask = h.tools.find((tool) => tool.name === "interview_ask")!;
+  const opened = await ask.execute({ title: "Release decisions", summary: "Choose a release.", questions }, { ...h.context, sessionId, origin: undefined });
+  expect((await submitForm(h.app, opened.link)).status).toBe(200);
+  await vi.waitFor(() => expect(submitExtensionInput).toHaveBeenCalledExactlyOnceWith({
+    agentId: "guide", owner: "owner", label: "Interview", target, requestId: `interview:${opened.id}`,
+    text: `Interview submitted: Release decisions (${opened.id})\nHow should we release?: Pilot; Measure adoption\nWhat matters most?: Keep rollout reversible`,
+  }));
+  expect(h.runAgent).not.toHaveBeenCalled();
+  expect(h.sink).not.toHaveBeenCalled();
+});
+
+test.each(["older gateway", "non-Durable agent"])("a late web submit falls back to the legacy runner on a %s", async (scenario) => {
+  const submitExtensionInput = scenario === "non-Durable agent"
+    ? vi.fn<NonNullable<InterviewHost["submitExtensionInput"]>>(async () => ({ status: "not_durable" })) : undefined;
+  const h = await setup(undefined, submitExtensionInput);
+  const ask = h.tools.find((tool) => tool.name === "interview_ask")!;
+  const opened = await ask.execute({ title: "Release decisions", summary: "Choose a release.", questions }, { ...h.context, sessionId: "durable-main", origin: undefined });
+  expect((await submitForm(h.app, opened.link)).status).toBe(200);
+  await vi.waitFor(() => expect(h.runAgent).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "durable-main", userId: "owner" })));
+  if (submitExtensionInput) expect(submitExtensionInput).toHaveBeenCalledOnce();
+});
+
+test("a channel interview retains its recap and reply for a Durable session ref", async () => {
+  const submitExtensionInput = vi.fn<NonNullable<InterviewHost["submitExtensionInput"]>>(async () => ({ status: "admitted", duplicate: false }));
+  const h = await setup(undefined, submitExtensionInput);
+  const ask = h.tools.find((tool) => tool.name === "interview_ask")!;
+  const origin = { sink: "mattermost", destination: { channel: "release" } };
+  const opened = await ask.execute({ title: "Release decisions", summary: "Choose a release.", questions }, { ...h.context, sessionId: "durable-main", origin });
+  expect((await submitForm(h.app, opened.link)).status).toBe(200);
+  await vi.waitFor(() => expect(h.sink).toHaveBeenCalledTimes(2));
+  expect(h.sink.mock.calls.map(([delivery]) => delivery.text)).toEqual([
+    "Release decisions\nHow should we release?: Pilot; Measure adoption\nWhat matters most?: Keep rollout reversible",
+    "Continuing with the pilot",
+  ]);
+  expect(h.runAgent).toHaveBeenCalledWith(expect.objectContaining({ origin, sessionId: "durable-main" }));
+  expect(submitExtensionInput).not.toHaveBeenCalled();
+});
+
+test("a pending Durable wake retries with the same request ID and finishes after duplicate admission", async () => {
+  const submitExtensionInput = vi.fn<NonNullable<InterviewHost["submitExtensionInput"]>>()
+    .mockRejectedValueOnce(new Error("Gateway stopped after admission"))
+    .mockResolvedValue({ status: "admitted", duplicate: true });
+  const h = await setup(undefined, submitExtensionInput);
+  h.config.extensions.multiUser.enabled = false;
+  const ask = h.tools.find((tool) => tool.name === "interview_ask")!;
+  const opened = await ask.execute({ title: "Release decisions", summary: "Choose a release.", questions }, { ...h.context, userId: undefined, sessionId: "durable-main", origin: undefined });
+  expect((await submitForm(h.app, opened.link)).status).toBe(200);
+  await vi.waitFor(() => expect(h.ctx.logger.error).toHaveBeenCalledOnce());
+  expect(h.runAgent).not.toHaveBeenCalled();
+
+  const restarted = await setup(h.dataDir, submitExtensionInput);
+  await vi.waitFor(() => expect(submitExtensionInput).toHaveBeenCalledTimes(2));
+  expect(submitExtensionInput.mock.calls.map(([input]) => [input.owner, input.requestId])).toEqual([
+    ["local", `interview:${opened.id}`], ["local", `interview:${opened.id}`],
+  ]);
+  expect(restarted.runAgent).not.toHaveBeenCalled();
+
+  await setup(h.dataDir, submitExtensionInput);
+  expect(submitExtensionInput).toHaveBeenCalledTimes(2);
+});
+
+test("a live Durable interview waiter receives the answers without a new turn", async () => {
+  const submitExtensionInput = vi.fn<NonNullable<InterviewHost["submitExtensionInput"]>>(async () => ({ status: "admitted", duplicate: false }));
+  const h = await setup(undefined, submitExtensionInput);
+  const ask = h.tools.find((tool) => tool.name === "interview_ask")!;
+  const wait = h.tools.find((tool) => tool.name === "interview_wait")!;
+  const context = { ...h.context, sessionId: "durable-main", origin: undefined };
+  const opened = await ask.execute({ title: "Release decisions", summary: "Choose a release.", questions }, context);
+  const waiting = wait.execute({ id: opened.id, waitSeconds: 30 }, context);
+  expect((await submitForm(h.app, opened.link)).status).toBe(200);
+  expect(await waiting).toEqual({ status: "answered", id: opened.id, answers });
+  expect(submitExtensionInput).not.toHaveBeenCalled();
+  expect(h.runAgent).not.toHaveBeenCalled();
+});
 
 test("ask immediately provides a form link, then a late submit resumes the same session with all answers", async () => {
   const h = await setup();
