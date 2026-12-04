@@ -2,7 +2,7 @@
 
 Run a Yoplai agent in its workspace with the Claude Code CLI installed on the gateway machine. The CLI uses its own login, settings, tools, hooks, and `CLAUDE.md` files.
 
-Catalog installation requires a gateway build with extension runtime support that reports version 0.30.0 or later.
+Catalog installation requires a gateway with extension runtime support that reports version `0.30.0-0` or later, including `0.30.0-dev`.
 
 1. Install Claude Code 2.1.257 or later and run `claude auth login` on the gateway machine.
 2. Install **Claude Code** from **Admin → Extensions** on the gateway.
