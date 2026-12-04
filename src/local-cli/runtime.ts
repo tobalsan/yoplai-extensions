@@ -1,6 +1,7 @@
 export type RuntimeModel = { id: string; label?: string };
 export type RuntimeStatus = {
   installed: boolean;
+  binaryPath?: string;
   version?: string;
   signedIn?: boolean;
   loginCommand?: string;

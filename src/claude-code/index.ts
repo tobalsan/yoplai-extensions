@@ -24,8 +24,9 @@ export function createClaudeCodeExtension() {
   let host: { getConfig(): ExtensionConfig } | undefined;
   const readPath = (agent?: RuntimeAgent) => {
     const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
+    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
     const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return local === undefined ? global : local;
+    return typeof global === "string" && !global.trim() ? undefined : global;
   };
   const resolveBinary = (path: unknown) => path === undefined || typeof path === "string"
     ? findBinary("claude", path) : undefined;
@@ -51,12 +52,15 @@ export function createClaudeCodeExtension() {
       return { valid: false, errors: ["extensions.claude-code.path must point to an executable file"] };
     },
     async status() {
+      // Leave time for runCli's shutdown escalation within the gateway's status deadline.
+      const signal = AbortSignal.timeout(4000);
       const binary = await resolveBinary(readPath());
       if (!binary) return { installed: false, loginCommand };
-      const probe = (args: string[]) => runCli(binary, args, { signal: AbortSignal.timeout(5000) });
-      const versionResult = await probe(["--version"]);
+      const [versionResult, auth] = await Promise.all([
+        runCli(binary, ["--version"], { signal }),
+        runCli(binary, ["auth", "status"], { signal }),
+      ]);
       const version = versionResult.code === 0 ? versionResult.stdout.match(/^\s*(\d+\.\d+\.\d+(?:-\S+)?)/)?.[1] : undefined;
-      const auth = await probe(["auth", "status"]);
       let signedIn: boolean | undefined;
       try {
         signedIn = authStatusSchema.safeParse(JSON.parse(auth.stdout)).data?.loggedIn;
@@ -64,7 +68,7 @@ export function createClaudeCodeExtension() {
         // A probe that times out or returns no JSON leaves the login state unknown.
       }
       return {
-        installed: true, loginCommand, ...(version ? { version } : {}),
+        installed: true, binaryPath: binary.path, loginCommand, ...(version ? { version } : {}),
         ...(signedIn === undefined ? {} : { signedIn }),
       };
     },
