@@ -39,3 +39,5 @@ You can also set `extensions.claude-code.path` in `yoplai.json`. A nonblank path
 - Model routing, fallback models, codemode, tool deferral, managed skill selection, and web compaction are Pi features.
 - Each chat retains its Claude session across gateway restarts. A new chat or Durable thread fork starts its own Claude session.
 - The CLI inherits the gateway environment. Leave `ANTHROPIC_API_KEY` unset to use a signed-in Claude subscription.
+- On gateways with the runtime MCP bridge, Claude Code can call Yoplai tools such as enabled extensions, `send_file`, and `skill_save`, plus project tools in project chats. Your configured Claude Code MCP servers stay available.
+- Legacy web chat can show files sent with `send_file` when the CLI supplies the tool-use ID. Claude Code 2.1.336 was verified. Durable chats register sent files and show tool activity.

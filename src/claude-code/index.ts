@@ -117,46 +117,58 @@ export function createClaudeCodeExtension() {
       if (model !== "default") args.push("--model", model);
       if (params.thinkLevel && efforts.has(params.thinkLevel)) args.push("--effort", params.thinkLevel);
       args.push("--permission-mode", "bypassPermissions", "--system-prompt-snapshot", "off");
-      const attempt = async (sessionId?: string) => {
-        const turn = new ClaudeTurn(params, sessionId);
-        const turnArgs = [...args, ...(sessionId ? ["--resume", sessionId] : [])];
-        const run = (flag: string, value: string) => runCli(binary, [...turnArgs, flag, value], {
-          cwd: params.workspaceDir, input, onLine: (line) => turn.accept(line), signal: params.abortSignal,
-        });
-        let result = await run("--append-system-prompt", text);
-        if (result.errorCode === "E2BIG" && !result.aborted) {
-          const dir = await mkdtemp(join(tmpdir(), "yoplai-claude-"));
-          try {
-            const file = join(dir, "prompt.txt");
-            await writeFile(file, text, { mode: 0o600 });
-            result = await run("--append-system-prompt-file", file);
-          } finally {
-            await rm(dir, { recursive: true, force: true });
-          }
-        }
-        return { ...result, turn, failed: result.code !== 0 || !!result.errorCode || turn.failure !== undefined };
+      const mcp = await params.host.mcp?.();
+      let temporaryDir: string | undefined;
+      const temporaryFile = async (name: string, contents: string) => {
+        temporaryDir ??= await mkdtemp(join(tmpdir(), "yoplai-claude-"));
+        const file = join(temporaryDir, name);
+        await writeFile(file, contents, { mode: 0o600 });
+        return file;
       };
-      let completed = await attempt(savedSession.data?.id);
-      if (savedSession.success && !completed.aborted && completed.failed && !completed.turn.hasContent &&
-          [completed.turn.failure, completed.stderr].some((value) => value && missingSession.test(value))) {
-        await params.host.sessionMeta.write("cliSession", undefined);
-        params.onEvent({ type: "text", data: "_Note: the previous Claude Code session was not found; started a new one._\n\n" });
-        completed = await attempt();
-      }
-      const { code, errorCode, stderr, turn } = completed;
-      const reply = turn.reply();
-      turn.finish();
-      if (completed.aborted) return { ...reply, aborted: true };
-      if (completed.failed) {
-        const diagnostic = turn.diagnostic();
-        if ([diagnostic, stderr].some((value) => value && signedOut.test(value))) {
-          throw new UserFacingError(`Claude Code is not signed in: run \`${loginCommand}\` on this machine`);
+      try {
+        if (mcp) {
+          const file = await temporaryFile("mcp.json", JSON.stringify({
+            mcpServers: { yoplai: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } },
+          }));
+          args.push("--mcp-config", file);
         }
-        const detail = diagnostic || stderr.trim().split(/\r?\n/).slice(-5).join("\n")
-          || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
-        throw new UserFacingError(`Claude Code failed: ${redact(detail)}`);
+        const attempt = async (sessionId?: string) => {
+          const turn = new ClaudeTurn(params, sessionId, mcp);
+          const turnArgs = [...args, ...(sessionId ? ["--resume", sessionId] : [])];
+          const run = (flag: string, value: string) => runCli(binary, [...turnArgs, flag, value], {
+            cwd: params.workspaceDir, input, onLine: (line) => turn.accept(line), signal: params.abortSignal,
+          });
+          let result = await run("--append-system-prompt", text);
+          if (result.errorCode === "E2BIG" && !result.aborted) {
+            const file = await temporaryFile("prompt.txt", text);
+            result = await run("--append-system-prompt-file", file);
+          }
+          return { ...result, turn, failed: result.code !== 0 || !!result.errorCode || turn.failure !== undefined };
+        };
+        let completed = await attempt(savedSession.data?.id);
+        if (savedSession.success && !completed.aborted && completed.failed && !completed.turn.hasContent &&
+            [completed.turn.failure, completed.stderr].some((value) => value && missingSession.test(value))) {
+          await params.host.sessionMeta.write("cliSession", undefined);
+          params.onEvent({ type: "text", data: "_Note: the previous Claude Code session was not found; started a new one._\n\n" });
+          completed = await attempt();
+        }
+        const { code, errorCode, stderr, turn } = completed;
+        const reply = turn.reply();
+        turn.finish();
+        if (completed.aborted) return { ...reply, aborted: true };
+        if (completed.failed) {
+          const diagnostic = turn.diagnostic();
+          if ([diagnostic, stderr].some((value) => value && signedOut.test(value))) {
+            throw new UserFacingError(`Claude Code is not signed in: run \`${loginCommand}\` on this machine`);
+          }
+          const detail = diagnostic || stderr.trim().split(/\r?\n/).slice(-5).join("\n")
+            || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
+          throw new UserFacingError(`Claude Code failed: ${redact(mcp ? detail.replaceAll(mcp.token, "[REDACTED]") : detail)}`);
+        }
+        return reply;
+      } finally {
+        if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true });
       }
-      return reply;
     },
   } satisfies AgentRuntime;
   return {

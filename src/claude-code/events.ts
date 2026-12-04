@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { redact } from "../local-cli/errors.js";
-import type { RuntimeRunParams } from "../local-cli/runtime.js";
+import type { RuntimeMcp, RuntimeRunParams } from "../local-cli/runtime.js";
+
+const yoplaiToolPrefix = "mcp__yoplai__";
 
 const content = z.object({
   type: z.string(),
@@ -59,9 +61,9 @@ export class ClaudeTurn {
   private apiError?: string;
   failure?: string;
   hasContent = false;
-  private readonly tools = new Map<string, { name: string; parentToolCallId?: string }>();
+  private readonly tools = new Map<string, { name: string; bridgeName?: string; parentToolCallId?: string }>();
 
-  constructor(private readonly params: RuntimeRunParams, private sessionId?: string) {}
+  constructor(private readonly params: RuntimeRunParams, private sessionId?: string, private readonly mcp?: RuntimeMcp) {}
 
   private emit(type: DeltaKind, data: string) {
     this.hasContent = true;
@@ -137,9 +139,12 @@ export class ClaudeTurn {
         }
         if (block.type === "tool_use" && block.id && block.name) {
           this.hasContent = true;
-          const tool = { name: block.name, ...(parent ? { parentToolCallId: parent } : {}) };
+          const bridgeName = block.name.startsWith(yoplaiToolPrefix) ? block.name.slice(yoplaiToolPrefix.length) : undefined;
+          const display = bridgeName ? this.mcp?.resolveTool(bridgeName, block.id, "call") : undefined;
+          if (display?.hidden) continue;
+          const tool = { name: display?.name ?? block.name, parentToolCallId: parent ?? undefined, bridgeName };
           this.tools.set(block.id, tool);
-          const identity = { id: block.id, ...tool };
+          const identity = { id: block.id, name: tool.name, ...(parent ? { parentToolCallId: parent } : {}), ...(display?.view ? { view: display.view } : {}) };
           this.params.onEvent({ type: "tool_start", toolName: tool.name });
           this.params.onEvent({ type: "tool_call", ...identity, arguments: block.input });
           this.params.onHistoryEvent({ type: "tool_call", ...identity, args: block.input, timestamp: Date.now() });
@@ -160,8 +165,14 @@ export class ClaudeTurn {
         const tool = this.tools.get(id);
         if (!tool) continue;
         this.tools.delete(id);
-        const result = { id, ...tool, content: resultText(block.content), isError: block.is_error === true };
-        this.params.onEvent({ type: "tool_end", toolName: tool.name, isError: result.isError });
+        const display = tool.bridgeName ? this.mcp?.resolveTool(tool.bridgeName, id, "result") : undefined;
+        if (display?.hidden) continue;
+        const result = {
+          id, name: display?.name ?? tool.name, content: resultText(block.content), isError: block.is_error === true,
+          ...(tool.parentToolCallId ? { parentToolCallId: tool.parentToolCallId } : {}),
+          ...(display?.view ? { view: display.view } : {}),
+        };
+        this.params.onEvent({ type: "tool_end", toolName: result.name, isError: result.isError });
         this.params.onEvent({ type: "tool_result", ...result });
         this.params.onHistoryEvent({ type: "tool_result", ...result, timestamp: Date.now() });
       }
