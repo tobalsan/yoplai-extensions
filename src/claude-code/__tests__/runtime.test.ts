@@ -121,6 +121,26 @@ emit({ type: "result", result: "NO_REPLY" });
   ]);
 });
 
+test("streams nested deltas once and still shows the main message without deltas", async () => {
+  await fakeClaude(`
+emit({ type: "stream_event", parent_tool_use_id: "search", event: { type: "message_start", message: { id: "nested" } } });
+emit({ type: "stream_event", parent_tool_use_id: "search", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Found it." } } });
+emit({ type: "assistant", parent_tool_use_id: "search", message: { id: "nested", content: [{ type: "text", text: "Found it." }] } });
+emit({ type: "assistant", message: { id: "main", content: [{ type: "text", text: "Done." }] } });
+emit({ type: "result", result: "Done." });
+`);
+  const { runtime, params, events, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Done." });
+  expect(events).toEqual([
+    { type: "text", data: "Found it." },
+    { type: "text", data: "Done." },
+  ]);
+  expect(history.filter((event) => event.type === "assistant_text")).toEqual([
+    expect.objectContaining({ text: "Found it." }),
+    expect.objectContaining({ text: "Done." }),
+  ]);
+});
+
 test("passes normalized attachment paths, the turn's model and effort, and history context", async () => {
   await fakeClaude(`
 fs.writeFileSync("invocation.json", JSON.stringify({ args, input }));

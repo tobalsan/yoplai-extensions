@@ -45,11 +45,13 @@ function resultText(value: unknown): string {
   return "";
 }
 
+type DeltaKind = "text" | "thinking";
+
 export class ClaudeTurn {
   private messageId?: string;
   private text = "";
   private partialText = "";
-  private streamed = new Set<"text" | "thinking">();
+  private readonly streamed = new Map<string | null, { messageId?: string; kinds: Set<DeltaKind> }>();
   private model?: string;
   private stopReason?: string;
   private result?: string;
@@ -61,7 +63,7 @@ export class ClaudeTurn {
 
   constructor(private readonly params: RuntimeRunParams, private sessionId?: string) {}
 
-  private emit(type: "text" | "thinking", data: string) {
+  private emit(type: DeltaKind, data: string) {
     this.hasContent = true;
     this.params.onEvent({ type, data });
     this.params.onHistoryEvent({
@@ -86,50 +88,55 @@ export class ClaudeTurn {
       this.sessionId = event.session_id;
     }
     if (this.params.abortSignal.aborted) return;
+    const parent = event.parent_tool_use_id || null;
+    const main = parent === null;
     if (event.type === "system" && event.subtype === "init") this.model = event.model;
-    if (event.type === "stream_event" && event.event?.type === "message_start" && !event.parent_tool_use_id) {
-      this.messageId = event.event.message?.id;
-      this.text = "";
-      this.partialText = "";
-      this.streamed.clear();
+    if (event.type === "stream_event" && event.event?.type === "message_start") {
+      const messageId = event.event.message?.id;
+      this.streamed.set(parent, { messageId, kinds: new Set() });
+      if (main) {
+        this.messageId = messageId;
+        this.text = "";
+        this.partialText = "";
+      }
     }
-    if (event.type === "stream_event" && event.event?.type === "message_delta" && !event.parent_tool_use_id) {
+    if (event.type === "stream_event" && event.event?.type === "message_delta" && main) {
       this.stopReason = event.event.delta?.stop_reason ?? this.stopReason;
     }
     if (event.type === "stream_event" && event.event?.type === "content_block_delta") {
       const delta = event.event.delta;
-      if (delta?.type === "text_delta" && delta.text) {
-        this.streamed.add("text");
-        this.partialText += delta.text;
-        this.emit("text", delta.text);
-      }
-      if (delta?.type === "thinking_delta" && delta.thinking) {
-        this.streamed.add("thinking");
-        this.emit("thinking", delta.thinking);
-      }
+      if (delta?.type !== "text_delta" && delta?.type !== "thinking_delta") return;
+      const kind = delta.type === "text_delta" ? "text" : "thinking";
+      const data = kind === "text" ? delta.text : delta.thinking;
+      if (!data) return;
+      const streamed = this.streamed.get(parent) ?? { kinds: new Set<DeltaKind>() };
+      streamed.kinds.add(kind);
+      this.streamed.set(parent, streamed);
+      if (main && kind === "text") this.partialText += data;
+      this.emit(kind, data);
     }
     if (event.type === "assistant") {
       if (event.is_api_error_message) {
         this.apiError = resultText(event.message?.content);
         return;
       }
-      const main = !event.parent_tool_use_id;
+      const id = event.message?.id;
+      const streamed = this.streamed.get(parent);
+      const kinds = streamed && streamed.messageId === id ? streamed.kinds : undefined;
       if (main) {
-        const id = event.message?.id;
         if (!id || id !== this.messageId) this.text = "";
         this.messageId = id;
       }
       for (const block of event.message?.content ?? []) {
         if (block.type === "text" && block.text) {
           if (main) this.text += block.text;
-          if (!main || !this.streamed.has("text")) this.emit("text", block.text);
+          if (!kinds?.has("text")) this.emit("text", block.text);
         }
-        if (block.type === "thinking" && block.thinking && (!main || !this.streamed.has("thinking"))) {
+        if (block.type === "thinking" && block.thinking && !kinds?.has("thinking")) {
           this.emit("thinking", block.thinking);
         }
         if (block.type === "tool_use" && block.id && block.name) {
           this.hasContent = true;
-          const parent = event.parent_tool_use_id;
           const tool = { name: block.name, ...(parent ? { parentToolCallId: parent } : {}) };
           this.tools.set(block.id, tool);
           const identity = { id: block.id, ...tool };
@@ -138,9 +145,11 @@ export class ClaudeTurn {
           this.params.onHistoryEvent({ type: "tool_call", ...identity, args: block.input, timestamp: Date.now() });
         }
       }
+      // Claude can emit a complete assistant event for each block of one message.
+      // Consume its deltas while keeping the message ID for the following blocks.
+      kinds?.clear();
       if (main) {
         this.partialText = "";
-        this.streamed.clear();
         this.stopReason = event.message?.stop_reason ?? this.stopReason;
       }
     }
