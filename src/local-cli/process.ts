@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 
 export type CliBinary = { path: string; env?: NodeJS.ProcessEnv };
 
@@ -9,6 +9,17 @@ type CliOptions = {
   onLine?(line: string): void | Promise<void>;
   signal?: AbortSignal;
 };
+
+async function* stdoutLines(stdout: Readable) {
+  let pending = "";
+  stdout.setEncoding("utf8");
+  for await (const chunk of stdout) {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) yield line.replace(/\r$/, "");
+  }
+  if (pending) yield pending.replace(/\r$/, "");
+}
 
 export async function runCli(binary: CliBinary, args: string[], options: CliOptions) {
   const { signal } = options;
@@ -61,14 +72,12 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
   const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
   signal?.addEventListener("abort", abort, { once: true });
   child.stdin.end(options.input);
-  const lines = options.onLine ? createInterface({ input: child.stdout, crlfDelay: Infinity }) : undefined;
   try {
-    if (lines) for await (const line of lines) await options.onLine?.(line);
+    if (options.onLine) for await (const line of stdoutLines(child.stdout)) await options.onLine(line);
   } catch (error) {
     signalGroup("SIGKILL");
     throw error;
   } finally {
-    lines?.close();
     await closed;
     signal?.removeEventListener("abort", abort);
     // A descendant can survive its leader and close its own pipes.

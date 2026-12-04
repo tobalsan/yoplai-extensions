@@ -32,6 +32,7 @@ The source directory names the manual build directory in `dist/`. The extension 
 | [`notion`](docs/2026-04-18-hr-triage-notion-connector-skill.md) | `notion` | Notion data sources, pages, blocks, and file extraction | OAuth (`oauth.providers.notion`, default) or integration API key |
 | [`pennylane`](docs/specs/pennylane-api-reference.md) | `pennylane` | Pennylane billing reads; guarded draft/quote writes are opt-in (`allowWrite`) | API token |
 | `people-enrich` | `people_enrich` | Find people and companies, then enrich with profiles, work emails, and mobile numbers (paid; mobile needs cost approval) | API key |
+| [`pi-cli`](src/pi-cli/README.md) | `pi-cli` | Run an agent on the local Pi CLI | Pi installed and signed in on a single-user gateway |
 | [`pipedrive`](src/pipedrive/README.md) | `pipedrive` | Pipedrive CRM reads and custom-field normalization; confirmed record writes are opt-in (`allowWrite`) | Company domain and API token |
 | `zendesk` | `zendesk` | Zendesk ticket listing, search, comments, triage, internal notes, and Help Center article discovery, drafts, revisions, image attachments, publishing, and draft archiving | OAuth (`oauth.providers.zendesk`, default; reconnect for Help Center scopes) or subdomain, email, and API key |
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Run a Yoplai agent on the local Pi CLI with `sdk: pi-cli`, CLI-owned login refresh, live streaming, and session continuity (ALG-918).
 - Run a Yoplai agent on the local Claude Code CLI with `sdk: claude-code`, live streaming, and session continuity across gateway restarts (ALG-712).
 
 ### Changed
@@ -13,6 +14,7 @@
 
 ### Fixed
 
+- Preserve Unicode line separators inside local CLI JSON records, including Claude Code replies (ALG-918).
 - Show streamed Claude Code subagent output once and preserve the main reply when it arrives without deltas (ALG-712).
 - Continue web interviews in the originating Durable Main or private thread on supported gateways (ALG-895).
 - Interview drafts, submissions, and question assistance use the loaded page path, so they work inside a linked-gateway chat frame (ALG-844).
