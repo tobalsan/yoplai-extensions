@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Claude Code reports its resolved binary path and treats blank path overrides as absent (ALG-924).
 - MCP cards and the catalog use inline server icons, with cached reads available after restart.
 - Shared MCP server settings and team OAuth grants require agent management. The MCP extension loads the agent workspace's `mcp.json` and ignores legacy `configPath` and `agentDir` settings (ALG-741).
 

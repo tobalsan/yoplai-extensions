@@ -6,7 +6,9 @@ Catalog installation requires a gateway with extension runtime support that repo
 
 1. Install Claude Code 2.1.257 or later and run `claude auth login` on the gateway machine.
 2. Install **Claude Code** from **Admin → Extensions** on the gateway.
-3. Set `sdk: claude-code` in the agent's `agent.yaml`.
+3. Pick a Claude Code CLI model from the model picker's **Device** tab.
+
+Installing the extension makes its runtime available to all agents on supported gateways. You can also select it in `agent.yaml`:
 
 ```yaml
 id: field-notes
@@ -19,7 +21,9 @@ reasoning: high
 
 Omit `model` to use the CLI default. Supported effort values are `low`, `medium`, `high`, `xhigh`, and `max`. The available levels depend on your CLI and model. `off` and `minimal` leave the CLI default in effect.
 
-Set `extensions.claude-code.path` in `yoplai.json` to specify an executable. The same setting in `agent.yaml` takes precedence for that agent. Without it, Yoplai searches the gateway's PATH, then the login shell's PATH. Use an absolute path on gateways that have neither.
+Yoplai searches the gateway's PATH, then the login shell's PATH. For a CLI installed elsewhere, open the Claude Code row in **Admin → Extensions** and set the optional **Binary path** to its absolute path. Clear the override to restore detection.
+
+You can also set `extensions.claude-code.path` in `yoplai.json`. A nonblank path in `agent.yaml` takes precedence for that agent.
 
 ```json
 {

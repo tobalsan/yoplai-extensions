@@ -1,6 +1,6 @@
 import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createClaudeCodeExtension } from "../index.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
@@ -370,15 +370,33 @@ if (args.join(" ") === "auth status") {
     { id: "haiku", label: "Haiku" },
   ]);
   expect(await runtime.status()).toEqual({
-    installed: true, version: "2.1.336", signedIn: true, loginCommand: "claude auth login",
+    installed: true, binaryPath: binary, version: "2.1.336", signedIn: true, loginCommand: "claude auth login",
   });
   vi.stubEnv("TEST_CLAUDE_SIGNED_OUT", "1");
   expect(await runtime.status()).toEqual({
-    installed: true, version: "2.1.336", signedIn: false, loginCommand: "claude auth login",
+    installed: true, binaryPath: binary, version: "2.1.336", signedIn: false, loginCommand: "claude auth login",
   });
   await rm(binary);
   expect(await runtime.status()).toEqual({ installed: false, loginCommand: "claude auth login" });
 });
+
+test("treats blank gateway and agent paths as absent and detects Claude on PATH", async () => {
+  vi.stubEnv("PATH", [dir, process.env.PATH].join(delimiter));
+  await fakeClaude('emit({ type: "result", result: "Detected Claude" });');
+  const { runtime, params } = await setup({ path: "  " });
+  params.agent.extensions = { "claude-code": { path: "" } };
+
+  expect(runtime.validateAgentConfig(params.agent)).toEqual({ valid: true, errors: [] });
+  expect(await runtime.status()).toMatchObject({ installed: true, binaryPath: binary });
+  expect(await runtime.run(params)).toEqual({ text: "Detected Claude" });
+});
+
+test("reports the detected binary within the gateway deadline when both metadata probes stall", async () => {
+  vi.stubEnv("PATH", [dir, process.env.PATH].join(delimiter));
+  await fakeClaude("setInterval(() => {}, 1000);");
+  const { runtime } = await setup({});
+  expect(await runtime.status()).toEqual({ installed: true, binaryPath: binary, loginCommand: "claude auth login" });
+}, 8_000);
 
 test("maps the recorded Claude 2.1.336 stream, including its final stop reason", async () => {
   // Recorded from the native CLI with a loopback model endpoint and scrubbed before saving.
