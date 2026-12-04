@@ -1,0 +1,6 @@
+{
+  "version": "0.1.0",
+  "tagline": "Run Yoplai agents on the local Claude Code CLI",
+  "category": "developer",
+  "minYoplai": "0.30.0"
+}

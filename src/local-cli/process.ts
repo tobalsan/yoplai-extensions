@@ -1,0 +1,84 @@
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+export type CliBinary = { path: string; env?: NodeJS.ProcessEnv };
+
+type CliOptions = {
+  cwd?: string;
+  input?: string;
+  onLine?(line: string): void | Promise<void>;
+  signal?: AbortSignal;
+};
+
+export async function runCli(binary: CliBinary, args: string[], options: CliOptions) {
+  const { signal } = options;
+  if (signal?.aborted) return { code: null, stdout: "", stderr: "", aborted: true };
+  const captureLimit = 4096;
+  const tail = (buffer: Buffer, chunk: Buffer) => Buffer.from(
+    (chunk.length >= captureLimit ? chunk : Buffer.concat([buffer, chunk])).subarray(-captureLimit),
+  );
+  let child;
+  try {
+    child = spawn(binary.path, args, {
+      cwd: options.cwd,
+      env: binary.env,
+      detached: true,
+      stdio: "pipe",
+    });
+  } catch (error) {
+    return { code: null, errorCode: (error as NodeJS.ErrnoException).code, stdout: "", stderr: "", aborted: false };
+  }
+  let errorCode: string | undefined;
+  const signalGroup = (groupSignal: NodeJS.Signals | 0) => {
+    if (!child.pid) return false;
+    try {
+      process.kill(-child.pid, groupSignal);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ESRCH") errorCode = code;
+      return false;
+    }
+  };
+  let escalation: NodeJS.Timeout | undefined;
+  const abort = () => {
+    if (signalGroup("SIGTERM")) {
+      escalation = setTimeout(() => signalGroup("SIGKILL"), 3000).unref();
+    }
+  };
+  child.on("error", (failure: NodeJS.ErrnoException) => { errorCode = failure.code ?? "spawn error"; });
+  child.stdin.on("error", (failure: NodeJS.ErrnoException) => {
+    if (failure.code !== "EPIPE") errorCode = failure.code;
+  });
+  let stderr: Buffer = Buffer.alloc(0);
+  let stderrTruncated = false;
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderrTruncated ||= stderr.length + chunk.length > captureLimit;
+    stderr = tail(stderr, chunk);
+  });
+  let stdout: Buffer = Buffer.alloc(0);
+  if (!options.onLine) child.stdout.on("data", (chunk: Buffer) => { stdout = tail(stdout, chunk); });
+  const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
+  signal?.addEventListener("abort", abort, { once: true });
+  child.stdin.end(options.input);
+  const lines = options.onLine ? createInterface({ input: child.stdout, crlfDelay: Infinity }) : undefined;
+  try {
+    if (lines) for await (const line of lines) await options.onLine?.(line);
+  } catch (error) {
+    signalGroup("SIGKILL");
+    throw error;
+  } finally {
+    lines?.close();
+    await closed;
+    signal?.removeEventListener("abort", abort);
+    // A descendant can survive its leader and close its own pipes.
+    if (escalation && !signalGroup(0)) clearTimeout(escalation);
+  }
+  const code = await closed;
+  if (stderrTruncated) {
+    const firstNewline = stderr.indexOf(10);
+    // The clipped prefix may have contained the key for a sensitive value.
+    stderr = stderr.subarray(firstNewline < 0 ? stderr.length : firstNewline + 1);
+  }
+  return { code, errorCode, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), aborted: signal?.aborted === true };
+}

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Run a Yoplai agent on the local Claude Code CLI with `sdk: claude-code`, live streaming, and session continuity across gateway restarts (ALG-712).
+
 ### Changed
 
 - MCP cards and the catalog use inline server icons, with cached reads available after restart.
