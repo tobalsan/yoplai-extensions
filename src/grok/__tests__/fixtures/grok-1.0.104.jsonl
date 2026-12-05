@@ -1,0 +1,51 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"I will read sample.txt,"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" call the yoplai beacon tool, and reply with the file value, the beacon, and the rules marker."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I'll"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" read"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" `"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"sample"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":".txt"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"`"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" and"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" look"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" up"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" the"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" y"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"opl"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ai"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" beacon"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" tool"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" schema"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" so"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" I"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" can"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" call"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" it"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" once"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"read_file","rawInput":{"target_file":"sample.txt"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","kind":"read","title":"Read `/example/workspace/sample.txt`","rawInput":{"variant":"read_file","target_file":"/example/workspace/sample.txt"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call","toolCallId":"tool-2","title":"search_tool","rawInput":{"query":"yoplai beacon"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-2","kind":"other","title":"Search tools: \"yoplai beacon\"","rawInput":{"variant":"search_tool","query":"yoplai beacon","limit":null}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-2","status":"completed","content":[{"type":"content","content":{"type":"text","text":"{\"results\":[{\"server\":\"yoplai\",\"tools\":[{\"tool_name\":\"yoplai__beacon\"}]}]}"}}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"1→PINEAPPLE COVE\n"}}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call","toolCallId":"tool-3","title":"use_tool","rawInput":{"tool_name":"yoplai__beacon","tool_input":{}}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-3","kind":"other","title":"yoplai__beacon","rawInput":{"tool_name":"yoplai__beacon","tool_input":{}}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-3","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"P"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"INE"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"APPLE"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" CO"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"VE"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" |"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" MCP"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" BE"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"AC"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ON"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" |"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" AZ"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"URE"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" BE"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"AC"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ON"}}}}
+{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}

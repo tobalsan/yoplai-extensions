@@ -18,6 +18,7 @@ The source directory names the manual build directory in `dist/`. The extension 
 | [`codex`](src/codex/README.md) | `codex` | Run an agent on the Codex CLI | Codex installed and signed in on a single-user gateway |
 | [`antigravity`](src/antigravity/README.md) | `antigravity` | Run an agent on the Antigravity CLI | Antigravity CLI installed and signed in on a single-user gateway |
 | [`opencode`](src/opencode/README.md) | `opencode` | Run an agent on the OpenCode CLI | OpenCode installed on a single-user gateway |
+| [`grok`](src/grok/README.md) | `grok` | Run an agent on the Grok CLI | Grok installed on a single-user gateway |
 | `confluence` | `confluence` | Confluence search, pages, labels, and attachments | Atlassian subdomain, email, and API token |
 | `exa` | `exa` | Exa search, content, and research tasks | API key |
 | `firecrawl` | `firecrawl` | Web scraping, crawling, mapping, and extraction | API key |

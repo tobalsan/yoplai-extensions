@@ -8,11 +8,11 @@ const packetSchema = z.object({
   method: z.string().optional(),
   params: z.unknown(),
   result: z.unknown(),
-  error: z.object({ code: z.number(), message: z.string() }).optional(),
+  error: z.object({ code: z.number(), message: z.string(), data: z.unknown() }).optional(),
 });
 
 export class AcpError extends Error {
-  constructor(readonly code: number, message: string) { super(message); }
+  constructor(readonly code: number, message: string, readonly data?: unknown) { super(message); }
 }
 
 export class AcpExited extends Error {
@@ -21,7 +21,7 @@ export class AcpExited extends Error {
 
 export function startAcp(binary: CliBinary, options: {
   cwd: string;
-  args: string[];
+  args?: string[];
   env?: NodeJS.ProcessEnv;
   bearerToken?: string;
   onNotification?(method: string, params: unknown): void;
@@ -34,7 +34,7 @@ export function startAcp(binary: CliBinary, options: {
   let nextId = 0;
   let exited = false;
   const send = (packet: object) => stdin?.write(JSON.stringify({ jsonrpc: "2.0", ...packet }));
-  const closed = runCli(binary, options.args, {
+  const closed = runCli(binary, options.args ?? [], {
     cwd: options.cwd,
     env: options.env,
     signal: controller.signal,
@@ -65,7 +65,7 @@ export function startAcp(binary: CliBinary, options: {
       const request = pending.get(packet.id);
       if (!request) return;
       pending.delete(packet.id);
-      if (packet.error) request.reject(new AcpError(packet.error.code, packet.error.message));
+      if (packet.error) request.reject(new AcpError(packet.error.code, packet.error.message, packet.error.data));
       else request.resolve(packet.result);
     },
   }).catch((error: unknown) => ({
