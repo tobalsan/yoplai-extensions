@@ -2,7 +2,7 @@
 
 Run a Yoplai agent in its workspace with Google's Antigravity CLI (`agy`) on the gateway machine.
 
-1. Install Antigravity CLI 1.5.0 or later on the gateway machine. Run `agy acp --login` there or set `GEMINI_API_KEY` in the gateway's environment. Antigravity uses the CLI's configured sign-in, including personal Google, Gemini Enterprise, an API key, or Gemini Enterprise Agent Platform.
+1. Install Antigravity CLI 1.5.0 or later on the gateway machine and configure its sign-in. Run `agy acp --login` for Google sign-in. If the CLI uses an API key, set `GEMINI_API_KEY` in the gateway's environment. Yoplai also uses existing Gemini Enterprise and Gemini Enterprise Agent Platform sign-ins.
 2. Install **Antigravity** from **Admin → Extensions** on a single-user gateway reporting `0.30.0-0` or later.
 3. Enable Durable mode and set the agent's runtime in `agent.yaml`.
 
@@ -28,6 +28,6 @@ Yoplai searches the gateway's PATH and then the login shell's PATH. Set **Binary
 
 ## Troubleshooting
 
-**Account → Local CLIs** shows whether Antigravity is installed, plus the version and resolved path. The CLI reports sign-in failures when attempting a turn. Run `agy acp --login` on the gateway machine or set `GEMINI_API_KEY` for the gateway. For other ACP failures, check `~/.gemini/antigravity-cli/log/acp-*.log` on that machine.
+**Account → Local CLIs** shows whether Antigravity is installed, plus the version and resolved path. If a chat turn reports a sign-in failure, check the CLI's configured sign-in as described in step 1. For other ACP failures, check `~/.gemini/antigravity-cli/log/acp-*.log` on the gateway machine.
 
 [Antigravity CLI ACP documentation](https://antigravity.google/docs/cli/acp/)
