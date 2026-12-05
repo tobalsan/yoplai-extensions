@@ -3,8 +3,11 @@ import type { Readable } from "node:stream";
 
 export type CliBinary = { path: string; env?: NodeJS.ProcessEnv };
 
+export type CliInput = { write(line: string): void; end(): void };
 type CliOptions = {
   cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  onInput?(stdin: CliInput): void;
   input?: string;
   onLine?(line: string): void | Promise<void>;
   signal?: AbortSignal;
@@ -32,7 +35,7 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
   try {
     child = spawn(binary.path, args, {
       cwd: options.cwd,
-      env: binary.env,
+      env: options.env ? { ...(binary.env ?? process.env), ...options.env } : binary.env,
       detached: true,
       stdio: "pipe",
     });
@@ -52,11 +55,20 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
     }
   };
   let escalation: NodeJS.Timeout | undefined;
+  let escalationDone: Promise<void> | undefined;
   const abort = () => {
-    if (signalGroup("SIGTERM")) {
-      escalation = setTimeout(() => signalGroup("SIGKILL"), 3000).unref();
+    if (!escalation && signalGroup("SIGTERM")) {
+      escalationDone = new Promise((resolve) => {
+        escalation = setTimeout(() => {
+          signalGroup("SIGKILL");
+          resolve();
+        }, 3000);
+        if (!options.onInput) escalation.unref();
+      });
     }
   };
+  // An app-server descendant may keep the pipes open after the leader exits.
+  if (options.onInput) child.once("exit", abort);
   child.on("error", (failure: NodeJS.ErrnoException) => { errorCode = failure.code ?? "spawn error"; });
   child.stdin.on("error", (failure: NodeJS.ErrnoException) => {
     if (failure.code !== "EPIPE") errorCode = failure.code;
@@ -71,8 +83,15 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
   if (!options.onLine) child.stdout.on("data", (chunk: Buffer) => { stdout = tail(stdout, chunk); });
   const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
   signal?.addEventListener("abort", abort, { once: true });
-  child.stdin.end(options.input);
   try {
+    if (options.onInput) {
+      options.onInput({
+        write: (line) => { if (!child.stdin.writableEnded) child.stdin.write(line + "\n"); },
+        end: () => { child.stdin.end(); },
+      });
+    } else {
+      child.stdin.end(options.input);
+    }
     if (options.onLine) for await (const line of stdoutLines(child.stdout)) await options.onLine(line);
   } catch (error) {
     signalGroup("SIGKILL");
@@ -82,6 +101,7 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
     signal?.removeEventListener("abort", abort);
     // A descendant can survive its leader and close its own pipes.
     if (escalation && !signalGroup(0)) clearTimeout(escalation);
+    else if (options.onInput) await escalationDone;
   }
   const code = await closed;
   if (stderrTruncated) {
