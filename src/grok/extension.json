@@ -1,0 +1,6 @@
+{
+  "version": "0.1.0",
+  "tagline": "Run Yoplai agents on the local Grok CLI",
+  "category": "developer",
+  "minYoplai": "0.30.0-0"
+}
