@@ -4,6 +4,7 @@
 
 ### Added
 
+- Run Yoplai agents on the local Antigravity CLI with `sdk: antigravity`, streaming, and session continuity across gateway restarts (ALG-801).
 - Run a Yoplai agent on the local OpenCode CLI with `sdk: opencode`, free models, streaming, and session continuity (ALG-715).
 - Run a Yoplai agent on the local Codex CLI with `sdk: codex`, live streaming, and session continuity across gateway restarts (ALG-714).
 - Claude Code agents can use Yoplai tools and share files in legacy web chat on gateways with the runtime MCP bridge (ALG-713).
