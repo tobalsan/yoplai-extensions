@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "tagline": "Run Yoplai agents on the local Pi CLI",
   "category": "developer",
   "minYoplai": "0.30.0-0"

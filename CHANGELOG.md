@@ -4,6 +4,10 @@
 
 ### Added
 
+- Add the OpenAI icon to the Codex catalog entry (ALG-927).
+- Add the Grok icon to the Grok catalog entry (ALG-927).
+- Add the OpenCode icon to the OpenCode catalog entry (ALG-927).
+- Add the Pi icon to the Pi CLI catalog entry (ALG-927).
 - Run Yoplai agents on the local Antigravity CLI with `sdk: antigravity`, streaming, and session continuity across gateway restarts (ALG-801).
 - Run a Yoplai agent on the local OpenCode CLI with `sdk: opencode`, free models, streaming, and session continuity (ALG-715).
 - Run a Yoplai agent on the local Grok CLI with `sdk: grok`, streaming, and session continuity (ALG-800).
