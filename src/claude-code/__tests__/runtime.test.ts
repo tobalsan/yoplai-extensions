@@ -469,3 +469,71 @@ process.exitCode = 1;
     message: 'Claude Code failed: {"api_key":"[REDACTED]","Authorization":"[REDACTED]","message":"Unavailable"}',
   });
 });
+
+test("opens the host MCP endpoint with a private temporary config while keeping user servers available", async () => {
+  await fakeClaude(`
+const at = args.indexOf("--mcp-config");
+const file = at < 0 ? null : args[at + 1];
+fs.writeFileSync("mcp-invocation.json", JSON.stringify({
+  file, strict: args.includes("--strict-mcp-config"),
+  mode: file && (fs.statSync(file).mode & 0o777),
+  config: file && JSON.parse(fs.readFileSync(file, "utf8")),
+}));
+emit({ type: "result", result: "Done." });
+`);
+  const { runtime, params } = await setup();
+  params.host.mcp = async () => ({ url: "http://127.0.0.1:41234/mcp", token: "invented-token", resolveTool: () => undefined });
+  expect(await runtime.run(params)).toEqual({ text: "Done." });
+  const invocation = JSON.parse(await readFile(join(dir, "mcp-invocation.json"), "utf8"));
+  expect(invocation).toMatchObject({
+    strict: false, mode: 0o600, config: {
+      mcpServers: { yoplai: { type: "http", url: "http://127.0.0.1:41234/mcp", headers: { Authorization: "Bearer invented-token" } } },
+    },
+  });
+  await expect(readFile(invocation.file)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("shows Yoplai tool names and views and hides bookkeeping in the stream and history", async () => {
+  await fakeClaude(`
+emit({ type: "assistant", message: { content: [
+  { type: "tool_use", id: "file-1", name: "mcp__yoplai__send_file", input: { path: "orchard.txt" } },
+  { type: "tool_use", id: "hidden-1", name: "mcp__yoplai__note_turn", input: {} },
+  { type: "tool_use", id: "other-1", name: "mcp__notes__read", input: {} },
+] } });
+emit({ type: "user", message: { content: [
+  { type: "tool_result", tool_use_id: "file-1", content: "File sent to user" },
+  { type: "tool_result", tool_use_id: "hidden-1", content: "Private note" },
+  { type: "tool_result", tool_use_id: "other-1", content: "Six pears" },
+] } });
+emit({ type: "result", result: "Done." });
+`);
+  const { runtime, params, events, history } = await setup();
+  const fileView = { server: "yoplai", tool: "send_file", resourceUri: "ui://yoplai/file-viewer" };
+  const reference = { ...fileView, recordId: "orchard-view" };
+  function resolveTool(name: string, id: string, phase: "call"): { name: string; hidden?: boolean; view?: typeof fileView } | undefined;
+  function resolveTool(name: string, id: string, phase: "result"): { name: string; hidden?: boolean; view?: typeof reference } | undefined;
+  function resolveTool(name: string, id: string, phase: "call" | "result"): { name: string; hidden?: boolean; view?: typeof fileView } | undefined {
+    if (name === "note_turn" && id === "hidden-1") return { name, hidden: true };
+    if (name === "send_file" && id === "file-1") return { name, view: phase === "call" ? fileView : reference };
+  }
+  params.host.mcp = async () => ({
+    url: "http://127.0.0.1:41234/mcp", token: "invented-token", resolveTool,
+  });
+  await runtime.run(params);
+  expect(events).toEqual([
+    { type: "tool_start", toolName: "send_file" },
+    { type: "tool_call", id: "file-1", name: "send_file", view: fileView, arguments: { path: "orchard.txt" } },
+    { type: "tool_start", toolName: "mcp__notes__read" },
+    { type: "tool_call", id: "other-1", name: "mcp__notes__read", arguments: {} },
+    { type: "tool_end", toolName: "send_file", isError: false },
+    { type: "tool_result", id: "file-1", name: "send_file", view: reference, content: "File sent to user", isError: false },
+    { type: "tool_end", toolName: "mcp__notes__read", isError: false },
+    { type: "tool_result", id: "other-1", name: "mcp__notes__read", content: "Six pears", isError: false },
+  ]);
+  expect(history.filter(({ type }) => type === "tool_call" || type === "tool_result").map(({ timestamp, ...event }) => event)).toEqual([
+    { type: "tool_call", id: "file-1", name: "send_file", view: fileView, args: { path: "orchard.txt" } },
+    { type: "tool_call", id: "other-1", name: "mcp__notes__read", args: {} },
+    { type: "tool_result", id: "file-1", name: "send_file", view: reference, content: "File sent to user", isError: false },
+    { type: "tool_result", id: "other-1", name: "mcp__notes__read", content: "Six pears", isError: false },
+  ]);
+});

@@ -14,6 +14,20 @@ export type RuntimeAgent = {
 };
 
 type FileAttachment = { path: string; mimeType: string; filename?: string; size?: number };
+type ToolView = { server: string; tool: string; resourceUri: string };
+type ToolViewReference = ToolView & {
+  recordId: string;
+  file?: { fileId: string; filename: string; mimeType: string; size: number; title?: string };
+  key?: string;
+  title?: string;
+};
+type ToolDisplay<View> = { name: string; view?: View; hidden?: boolean };
+export type RuntimeMcp = {
+  url: string;
+  token: string;
+  resolveTool(name: string, callId: string, phase: "call"): ToolDisplay<ToolView> | undefined;
+  resolveTool(name: string, callId: string, phase: "result"): ToolDisplay<ToolViewReference> | undefined;
+};
 export type RuntimeHost = {
   sessionMeta: {
     read(key: string): Promise<unknown>;
@@ -21,22 +35,23 @@ export type RuntimeHost = {
   };
   systemPrompt(): Promise<{ text: string; renderedContext?: string }>;
   normalizeAttachments(list: FileAttachment[]): Promise<FileAttachment[]>;
+  mcp?(): Promise<RuntimeMcp>;
 };
 
 type ToolIdentity = { id: string; name: string; parentToolCallId?: string };
-type ToolResult = ToolIdentity & { content: string; isError: boolean };
+type ToolResult = ToolIdentity & { content: string; isError: boolean; view?: ToolViewReference };
 export type StreamEvent =
   | { type: "text" | "thinking"; data: string }
   | { type: "tool_start"; toolName: string }
   | { type: "tool_end"; toolName: string; isError: boolean }
-  | ({ type: "tool_call"; arguments: unknown } & ToolIdentity)
+  | ({ type: "tool_call"; arguments: unknown; view?: ToolView } & ToolIdentity)
   | ({ type: "tool_result" } & ToolResult);
 
 export type HistoryEvent = { timestamp: number } & (
   | { type: "user"; text: string; attachments?: FileAttachment[] }
   | { type: "system_prompt" | "assistant_text" | "assistant_thinking"; text: string }
   | { type: "system_context"; context: unknown; rendered: string }
-  | ({ type: "tool_call"; args: unknown } & ToolIdentity)
+  | ({ type: "tool_call"; args: unknown; view?: ToolView } & ToolIdentity)
   | ({ type: "tool_result" } & ToolResult)
   | { type: "meta"; provider: string; model?: string; stopReason?: string }
   | { type: "turn_end" }

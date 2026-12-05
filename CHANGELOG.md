@@ -4,6 +4,7 @@
 
 ### Added
 
+- Claude Code agents can use Yoplai tools and share files in legacy web chat on gateways with the runtime MCP bridge (ALG-713).
 - Run a Yoplai agent on the local Pi CLI with `sdk: pi-cli`, CLI-owned login refresh, live streaming, and session continuity (ALG-918).
 - Run a Yoplai agent on the local Claude Code CLI with `sdk: claude-code`, live streaming, and session continuity across gateway restarts (ALG-712).
 
