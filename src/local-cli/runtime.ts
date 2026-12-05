@@ -10,6 +10,7 @@ export type RuntimeStatus = {
 type Model = { model: string; provider?: string };
 export type RuntimeAgent = {
   model: Model;
+  reasoning?: string;
   extensions?: Record<string, unknown>;
 };
 

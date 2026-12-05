@@ -1,0 +1,20 @@
+{"method":"item/started","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"reasoning","id":"item-1"}}}
+{"method":"item/completed","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"reasoning","id":"item-1"}}}
+{"method":"item/started","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"agentMessage","id":"item-2","text":"","phase":"commentary"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":"I"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":"’ll"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":" call"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":" the"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":" requested"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":" stub"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":" tool"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-2","delta":"."}}
+{"method":"item/completed","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"agentMessage","id":"item-2","text":"I’ll call the requested stub tool.","phase":"commentary"}}}
+{"method":"item/started","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"mcpToolCall","id":"item-3","server":"yoplai","tool":"send_file","status":"inProgress","arguments":{"path":"/example/synthetic.txt"},"result":null}}}
+{"method":"item/completed","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"mcpToolCall","id":"item-3","server":"yoplai","tool":"send_file","status":"completed","arguments":{"path":"/example/synthetic.txt"},"result":{"content":[{"type":"text","text":"Synthetic file acknowledged."}]}}}}
+{"method":"item/started","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"agentMessage","id":"item-4","text":"","phase":"final_answer"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-4","delta":"Synthetic"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-4","delta":" file"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-4","delta":" acknowledged"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-fixture","turnId":"turn-fixture","itemId":"item-4","delta":"."}}
+{"method":"item/completed","params":{"threadId":"thread-fixture","turnId":"turn-fixture","item":{"type":"agentMessage","id":"item-4","text":"Synthetic file acknowledged.","phase":"final_answer"}}}
