@@ -382,3 +382,30 @@ test("Stop cancels a hung prompt and the next turn resumes successfully", async 
   expect(await runtime.run(params)).toEqual({ text: "Hello!" });
   expect(await runtime.run({ ...params, message: "Cancel." })).toEqual({ text: "", aborted: true });
 }, 8000);
+
+test("replays Antigravity's recorded native tool and Yoplai tool updates", async () => {
+  const fixture = await readFile(new URL("./fixtures/agy-1.5.25.jsonl", import.meta.url), "utf8");
+  await fakeAgy(`
+    if (method === "session/prompt") {
+      for (const line of ${JSON.stringify(fixture.trim().split("\n"))}) {
+        const packet = JSON.parse(line);
+        emit(packet.method ? packet : { ...packet, id });
+      }
+      return;
+    }
+  `);
+  const { runtime, params, events, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Orchid report sent." });
+  expect(events).toMatchObject([
+    { type: "tool_start", toolName: "run_command" },
+    { type: "tool_call", id: "call_1", name: "run_command", arguments: { toolSummary: "Write the orchid report" } },
+    { type: "tool_end", toolName: "run_command", isError: false },
+    { type: "tool_result", id: "call_1", name: "run_command", isError: false,
+      content: "Command exited with code 0.\n\nNo output from the command." },
+    { type: "text", data: "Orchid report sent." },
+  ]);
+  expect(history.filter(({ type }) => type === "tool_result")).toMatchObject([
+    { type: "tool_result", id: "call_1", name: "run_command", isError: false },
+    { type: "tool_result", id: "call_2", name: "mcp_yoplai_send_file", isError: false, content: "File sent to user" },
+  ]);
+});
