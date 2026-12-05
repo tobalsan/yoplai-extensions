@@ -7,8 +7,8 @@ import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent } from "../local-cli/runtime.js";
 import { defineToolExtension } from "../tool-extension.js";
-import { AcpError, AcpExited, startAcp } from "./acp.js";
-import { OpenCodeTurn } from "./events.js";
+import { AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { AcpTurn } from "../local-cli/acp-events.js";
 
 const id = "opencode";
 const displayName = "OpenCode";
@@ -17,37 +17,7 @@ const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
-const choiceSchema = z.object({ value: z.string(), name: z.string() });
-const configResponseSchema = z.object({
-  configOptions: z.array(z.object({ id: z.string(), currentValue: z.unknown(), options: z.array(z.unknown()).optional() })).optional(),
-});
-const permissionSchema = z.object({
-  toolCall: z.object({ title: z.string().optional() }),
-  options: z.array(z.object({ kind: z.string(), optionId: z.string() })),
-});
 type ExtensionConfig = { extensions?: Record<string, unknown> };
-
-function configOption(response: unknown, id: string) {
-  return configResponseSchema.safeParse(response).data?.configOptions?.find((option) => option.id === id);
-}
-
-function choices(response: unknown, id: string) {
-  return (configOption(response, id)?.options ?? []).flatMap((option) => choiceSchema.safeParse(option).data ?? []);
-}
-
-function redactDiagnostic(text: string, token?: string) {
-  return redact(token ? text.replaceAll(token, "[REDACTED]") : text);
-}
-
-function respondToPermission(params: unknown, token?: string) {
-  const permission = permissionSchema.safeParse(params).data;
-  const option = permission?.options.find(({ kind }) => kind === "allow_once")
-    ?? permission?.options.find(({ kind }) => kind === "allow_always");
-  const title = permission?.toolCall.title ?? "tool";
-  const details = redactDiagnostic(`${title} (${option?.optionId ?? "cancelled"})`, token).replace(/\s+/g, " ");
-  console.info(`OpenCode permission: ${details}`);
-  return { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
-}
 
 async function waitToResume(signal: AbortSignal) {
   signal.throwIfAborted();
@@ -61,22 +31,6 @@ async function waitToResume(signal: AbortSignal) {
     signal.addEventListener("abort", done, { once: true });
   });
   signal.throwIfAborted();
-}
-
-async function probe<T>(milliseconds: number, run: (signal: AbortSignal) => Promise<T>) {
-  const controller = new AbortController();
-  let timeout: NodeJS.Timeout | undefined;
-  const deadline = new Promise<undefined>((resolve) => {
-    timeout = setTimeout(() => {
-      controller.abort();
-      resolve(undefined);
-    }, milliseconds);
-  });
-  try {
-    return await Promise.race([run(controller.signal), deadline]);
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 export function createOpenCodeExtension() {
@@ -129,7 +83,7 @@ export function createOpenCodeExtension() {
         const cwd = await mkdtemp(join(tmpdir(), "yoplai-opencode-models-"));
         try {
           signal.throwIfAborted();
-          const acp = startAcp(binary, { cwd });
+          const acp = startAcp(binary, { cwd, args: ["acp"] });
           signal.addEventListener("abort", acp.terminate, { once: true });
           try {
             await acp.initialize();
@@ -168,7 +122,7 @@ export function createOpenCodeExtension() {
       if (params.nudge) input += `\n\n${params.nudge}`;
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
-      const turn = new OpenCodeTurn(params);
+      const turn = new AcpTurn(params);
       turn.history({ type: "user", text: params.message, attachments: params.attachments });
       turn.history({ type: "system_prompt", text });
       if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
@@ -197,10 +151,11 @@ export function createOpenCodeExtension() {
         abortSignal.throwIfAborted();
         const client = startAcp(binary, {
           cwd,
+          args: ["acp"],
           env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: [promptFile] }) },
           bearerToken: mcp?.token,
           onNotification: (method, data) => turn.accept(method, data),
-          onRequest: (method, data) => method === "session/request_permission" ? respondToPermission(data, mcp?.token) : undefined,
+          onRequest: (method, data) => method === "session/request_permission" ? respondToPermission(displayName, data, mcp?.token) : undefined,
         });
         acp = client;
         abortSignal.addEventListener("abort", stop, { once: true });

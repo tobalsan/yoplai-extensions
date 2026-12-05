@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { HistoryEvent, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { HistoryEvent, RuntimeRunParams } from "./runtime.js";
 
 const updateSchema = z.object({
   update: z.object({
@@ -18,12 +18,15 @@ const toolContentSchema = z.array(z.object({ content: z.unknown() }).passthrough
 type Update = z.infer<typeof updateSchema>["update"];
 type UntimedHistoryEvent<T = HistoryEvent> = T extends HistoryEvent ? Omit<T, "timestamp"> : never;
 
-export class OpenCodeTurn {
+export class AcpTurn {
   private messageId?: string;
   private text = "";
-  private readonly tools = new Map<string, { name: string; args: unknown; finished: boolean }>();
+  private readonly tools = new Map<string, { name: string; args: unknown; finished: boolean; stream: boolean }>();
 
-  constructor(private readonly params: RuntimeRunParams) {}
+  constructor(
+    private readonly params: RuntimeRunParams,
+    private readonly shouldStreamTool: (name: string) => boolean = () => true,
+  ) {}
 
   history(event: UntimedHistoryEvent) {
     this.params.onHistoryEvent({ ...event, timestamp: Date.now() });
@@ -61,9 +64,12 @@ export class OpenCodeTurn {
     if (update.sessionUpdate === "tool_call" && !this.tools.has(id)) {
       const name = update.name || update.title || "tool";
       const args = update.rawInput ?? {};
-      this.tools.set(id, { name, args, finished: false });
-      this.params.onEvent({ type: "tool_start", toolName: name });
-      this.params.onEvent({ type: "tool_call", id, name, arguments: args });
+      const stream = this.shouldStreamTool(name);
+      this.tools.set(id, { name, args, finished: false, stream });
+      if (stream) {
+        this.params.onEvent({ type: "tool_start", toolName: name });
+        this.params.onEvent({ type: "tool_call", id, name, arguments: args });
+      }
     }
     const tool = this.tools.get(id);
     if (!tool || tool.finished) return;
@@ -76,8 +82,10 @@ export class OpenCodeTurn {
       .flatMap((block) => textSchema.safeParse(block.content).data?.text ?? []).join("\n");
     const result = { id, name, content, isError: update.status === "failed" };
     this.history({ type: "tool_call", id, name, args });
-    this.params.onEvent({ type: "tool_end", toolName: name, isError: result.isError });
-    this.params.onEvent({ type: "tool_result", ...result });
+    if (tool.stream) {
+      this.params.onEvent({ type: "tool_end", toolName: name, isError: result.isError });
+      this.params.onEvent({ type: "tool_result", ...result });
+    }
     this.history({ type: "tool_result", ...result });
   }
 

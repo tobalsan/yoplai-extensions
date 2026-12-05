@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { runCli, type CliBinary, type CliInput } from "../local-cli/process.js";
+import { redact } from "./errors.js";
+import { runCli, type CliBinary, type CliInput } from "./process.js";
 
 const packetSchema = z.object({
   jsonrpc: z.literal("2.0"),
@@ -20,6 +21,7 @@ export class AcpExited extends Error {
 
 export function startAcp(binary: CliBinary, options: {
   cwd: string;
+  args: string[];
   env?: NodeJS.ProcessEnv;
   bearerToken?: string;
   onNotification?(method: string, params: unknown): void;
@@ -32,7 +34,7 @@ export function startAcp(binary: CliBinary, options: {
   let nextId = 0;
   let exited = false;
   const send = (packet: object) => stdin?.write(JSON.stringify({ jsonrpc: "2.0", ...packet }));
-  const closed = runCli(binary, ["acp"], {
+  const closed = runCli(binary, options.args, {
     cwd: options.cwd,
     env: options.env,
     signal: controller.signal,
@@ -99,4 +101,51 @@ export function startAcp(binary: CliBinary, options: {
       }
     },
   };
+}
+
+const choiceSchema = z.object({ value: z.string(), name: z.string() });
+const configResponseSchema = z.object({
+  configOptions: z.array(z.object({ id: z.string(), currentValue: z.unknown(), options: z.array(z.unknown()).optional() })).optional(),
+});
+const permissionSchema = z.object({
+  toolCall: z.object({ title: z.string().optional() }),
+  options: z.array(z.object({ kind: z.string(), optionId: z.string() })),
+});
+
+export function configOption(response: unknown, id: string) {
+  return configResponseSchema.safeParse(response).data?.configOptions?.find((option) => option.id === id);
+}
+
+export function choices(response: unknown, id: string) {
+  return (configOption(response, id)?.options ?? []).flatMap((option) => choiceSchema.safeParse(option).data ?? []);
+}
+
+export function redactDiagnostic(text: string, token?: string) {
+  return redact(token ? text.replaceAll(token, "[REDACTED]") : text);
+}
+
+export function respondToPermission(displayName: string, params: unknown, token?: string) {
+  const permission = permissionSchema.safeParse(params).data;
+  const option = permission?.options.find(({ kind }) => kind === "allow_once")
+    ?? permission?.options.find(({ kind }) => kind === "allow_always");
+  const title = permission?.toolCall.title ?? "tool";
+  const details = redactDiagnostic(`${title} (${option?.optionId ?? "cancelled"})`, token).replace(/\s+/g, " ");
+  console.info(`${displayName} permission: ${details}`);
+  return { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
+}
+
+export async function probe<T>(milliseconds: number, run: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  let timeout: NodeJS.Timeout | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timeout = setTimeout(() => {
+      controller.abort();
+      resolve(undefined);
+    }, milliseconds);
+  });
+  try {
+    return await Promise.race([run(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
