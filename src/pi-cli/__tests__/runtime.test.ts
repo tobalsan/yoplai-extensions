@@ -220,6 +220,10 @@ console.error("Warning: No project session found with id 'example-id'; creating 
 console.error('Error: Model "fixture/missing" not found. Use --list-models to see available models.');
 process.exitCode = 1;
 `, 'Pi CLI failed: Error: Model "fixture/missing" not found. Use --list-models to see available models.'],
+  ["a colored new-session warning with a diagnostic on the same line", `
+process.stderr.write("\\u001b[33mWarning: No project session found with id 'example-id'; creating a new session with that id.\\u001b[39mfetch failed\\n");
+process.exitCode = 1;
+`, "Pi CLI failed: fetch failed"],
 ])("throws a user-facing error for %s", async (_scenario, script, message) => {
   vi.stubEnv("TEST_PI_API_KEY", "invented-environment-credential");
   await fakePi(script);
@@ -331,6 +335,8 @@ test("passes a model chosen in the model picker to Pi unchanged", async () => {
   expect(await runtime.run(params)).toEqual({ text: "opencode-go/claude-haiku-5-5" });
   params.model = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
   expect(await runtime.run(params)).toEqual({ text: "openrouter/anthropic/claude-haiku-5.5" });
+  params.model = { provider: "pi-cli", model: "gpt-4o-mini" };
+  expect(await runtime.run(params)).toEqual({ text: "pi-cli/gpt-4o-mini" });
 });
 
 test("finds Pi on the login-shell PATH and accepts a providerless model override", async () => {

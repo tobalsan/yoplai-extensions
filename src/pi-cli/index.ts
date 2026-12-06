@@ -18,6 +18,9 @@ const configSchema = z.object({ path: z.string().optional() });
 const sessionSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const thinkingLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const probeTimeout = 5000;
+// eslint-disable-next-line no-control-regex
+const ansi = /\u001b\[[0-9;]*m/g;
+const newSessionWarning = /Warning: No project session found with id '[^'\r\n]*'; creating a new session with that id\./g;
 type ExtensionConfig = { extensions?: Record<string, unknown> };
 
 export function createPiCliExtension() {
@@ -111,7 +114,8 @@ export function createPiCliExtension() {
       const args = ["--mode", "json", "--session-id", sessionId];
       const { provider, model } = params.model ?? params.agent.model;
       // The model picker saves this runtime's id as the provider and Pi's `<provider>/<model>` as the model.
-      const piProvider = provider === id ? undefined : provider;
+      // A bare model ID keeps the earlier meaning: a Pi provider that happens to be named `pi-cli`.
+      const piProvider = provider === id && model?.includes("/") ? undefined : provider;
       if (model && model !== "default") args.push("--model", piProvider ? `${piProvider}/${model}` : model);
       if (params.thinkLevel && thinkingLevels.has(params.thinkLevel)) args.push("--thinking", params.thinkLevel);
 
@@ -135,8 +139,10 @@ export function createPiCliExtension() {
         if (signedOut.test(stderr) || (diagnostic && signedOut.test(diagnostic))) {
           throw new UserFacingError(`Pi CLI is not signed in: run \`${loginCommand}\` on this machine`);
         }
-        // Pi warns on stderr each time it creates the session for a new chat; that is not the failure.
-        const lines = stderr.trim().split(/\r?\n/).filter((line) => !line.startsWith("Warning: No project session found with id "));
+        // Pi warns on stderr, in color when forced, each time it creates the session for a new chat.
+        // That warning is not the failure: remove it and keep any other text on the same line.
+        const lines = stderr.replace(ansi, "").replace(newSessionWarning, "").split(/\r?\n/)
+          .map((line) => line.trim()).filter(Boolean);
         const detail = diagnostic || lines.slice(-5).join("\n")
           || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
         throw new UserFacingError(`Pi CLI failed: ${redact(detail)}`);
