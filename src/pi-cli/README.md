@@ -33,4 +33,4 @@ Set `extensions.pi-cli.path` in `yoplai.json` to select an executable. The same 
 - Use a single-user gateway on macOS or Linux. Pi runs directly on the host with full tool permissions in the agent's workspace and inherits the gateway environment.
 - Each chat resumes the same Pi session across gateway restarts. Pi stores sessions per workspace and shows them in `pi --resume`.
 - Model routing and fallback models, codemode, managed skill selection, and web compaction require the built-in Pi SDK runtime.
-- `listModels()` reports Pi's available model IDs as `<provider>/<model>`, with the model ID alone as the label.
+- `listModels()` reports Pi's available model IDs as `<provider>/<model>`, labeled `<provider> / <model>` because several providers can serve the same model. A model chosen in the model picker is saved with `provider: pi-cli` and Pi's full `<provider>/<model>` ID.

@@ -72,7 +72,8 @@ export function createPiCliExtension() {
           if (provider === "provider" && model === "model" && context === "context") {
             sawHeader = true;
           } else if (sawHeader && provider && model && context && /^(?:\d+(?:\.\d+)?[kmbt]?|-)$/i.test(context)) {
-            models.push({ id: `${provider}/${model}`, label: model });
+            // Several providers can serve the same model ID, so the label names the provider.
+            models.push({ id: `${provider}/${model}`, label: `${provider} / ${model}` });
           }
         },
       });
@@ -109,7 +110,9 @@ export function createPiCliExtension() {
       }
       const args = ["--mode", "json", "--session-id", sessionId];
       const { provider, model } = params.model ?? params.agent.model;
-      if (model && model !== "default") args.push("--model", provider ? `${provider}/${model}` : model);
+      // The model picker saves this runtime's id as the provider and Pi's `<provider>/<model>` as the model.
+      const piProvider = provider === id ? undefined : provider;
+      if (model && model !== "default") args.push("--model", piProvider ? `${piProvider}/${model}` : model);
       if (params.thinkLevel && thinkingLevels.has(params.thinkLevel)) args.push("--thinking", params.thinkLevel);
 
       const turn = new PiTurn(params);
@@ -132,7 +135,9 @@ export function createPiCliExtension() {
         if (signedOut.test(stderr) || (diagnostic && signedOut.test(diagnostic))) {
           throw new UserFacingError(`Pi CLI is not signed in: run \`${loginCommand}\` on this machine`);
         }
-        const detail = diagnostic || stderr.trim().split(/\r?\n/).slice(-5).join("\n")
+        // Pi warns on stderr each time it creates the session for a new chat; that is not the failure.
+        const lines = stderr.trim().split(/\r?\n/).filter((line) => !line.startsWith("Warning: No project session found with id "));
+        const detail = diagnostic || lines.slice(-5).join("\n")
           || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
         throw new UserFacingError(`Pi CLI failed: ${redact(detail)}`);
       }

@@ -215,6 +215,11 @@ console.error("Request used Bearer invented-bearer");
 console.error("Credential was " + process.env.TEST_PI_API_KEY);
 process.exitCode = 3;
 `, "Pi CLI failed: Could not start\nRetry later\napi_key=[REDACTED]\nRequest used Bearer [REDACTED]\nCredential was [REDACTED]"],
+  ["a first turn that fails after Pi creates its session", `
+console.error("Warning: No project session found with id 'example-id'; creating a new session with that id.");
+console.error('Error: Model "fixture/missing" not found. Use --list-models to see available models.');
+process.exitCode = 1;
+`, 'Pi CLI failed: Error: Model "fixture/missing" not found. Use --list-models to see available models.'],
 ])("throws a user-facing error for %s", async (_scenario, script, message) => {
   vi.stubEnv("TEST_PI_API_KEY", "invented-environment-credential");
   await fakePi(script);
@@ -281,7 +286,7 @@ console.log("unexpected trailing text");
 `);
   const { runtime } = await setup();
   expect(await runtime.listModels()).toEqual(Array.from({ length: 180 }, (_, index) => ({
-    id: `fixture/orchard-${index}`, label: `orchard-${index}`,
+    id: `fixture/orchard-${index}`, label: `fixture / orchard-${index}`,
   })));
 });
 
@@ -315,6 +320,17 @@ console.log("1.8.0");
   expect(await runtime.status()).toEqual({ installed: true, version: "1.8.0", loginCommand });
   await rm(binary);
   expect(await runtime.status()).toEqual({ installed: false, loginCommand });
+});
+
+test("passes a model chosen in the model picker to Pi unchanged", async () => {
+  await fakePi(`reply(args[args.indexOf("--model") + 1]);`);
+  const { runtime, params } = await setup();
+  params.agent.model = { provider: "pi-cli", model: "openrouter/anthropic/claude-haiku-5.5" };
+  expect(await runtime.run(params)).toEqual({ text: "openrouter/anthropic/claude-haiku-5.5" });
+  params.model = { provider: "pi-cli", model: "opencode-go/claude-haiku-5-5" };
+  expect(await runtime.run(params)).toEqual({ text: "opencode-go/claude-haiku-5-5" });
+  params.model = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
+  expect(await runtime.run(params)).toEqual({ text: "openrouter/anthropic/claude-haiku-5.5" });
 });
 
 test("finds Pi on the login-shell PATH and accepts a providerless model override", async () => {
