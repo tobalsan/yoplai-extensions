@@ -7,6 +7,16 @@ export type RuntimeStatus = {
   loginCommand?: string;
 };
 
+export type RuntimeQuotaWindow = {
+  kind: "five-hour" | "weekly";
+  /** 0 to 100. */
+  usedPercent: number;
+  /** Epoch seconds. */
+  resetAt: number;
+  windowSeconds: number;
+};
+export type RuntimeQuota = { groups: { id: string; label: string; windows: RuntimeQuotaWindow[] }[] };
+
 type Model = { model: string; provider?: string };
 export type RuntimeAgent = {
   model: Model;
@@ -87,5 +97,7 @@ export type AgentRuntime = {
   validateAgentConfig?(agent: RuntimeAgent): { valid: boolean; errors: string[] };
   status?(): Promise<RuntimeStatus>;
   listModels?(): Promise<RuntimeModel[]>;
+  /** Quota per model group; `undefined` when there is nothing to show. */
+  quota?(signal?: AbortSignal): Promise<RuntimeQuota | undefined>;
   run(params: RuntimeRunParams): Promise<{ text: string; aborted?: boolean }>;
 };

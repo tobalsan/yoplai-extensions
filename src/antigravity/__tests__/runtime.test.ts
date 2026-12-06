@@ -409,3 +409,110 @@ test("replays Antigravity's recorded native tool and Yoplai tool updates", async
     { type: "tool_result", id: "call_2", name: "mcp_yoplai_send_file", isError: false, content: "File sent to user" },
   ]);
 });
+
+const usageReport = (padding = 0) => JSON.stringify({
+  conversation_id: "", status: "SUCCESS", response: "x".repeat(padding),
+  command: { name: "usage", data: { groups: [
+    { name: "Gemini Models", buckets: [
+      { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.75, reset_time: "2026-12-13T14:09:03Z" },
+      { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.9, reset_time: "2026-12-06T19:09:03Z" },
+    ] },
+  ] } },
+});
+const geminiGroup = {
+  id: "gemini", label: "Gemini", windows: [
+    { kind: "weekly", usedPercent: 25, resetAt: 1797170943, windowSeconds: 604800 },
+    { kind: "five-hour", usedPercent: 10, resetAt: 1796584143, windowSeconds: 18000 },
+  ],
+};
+
+/** A fake `agy` for `--version` and `-p /usage`; `body` runs for /usage after the call is logged. */
+async function fakeUsageAgy(version: string, body: string) {
+  await writeFile(binary, `#!/usr/bin/env node
+const fs = require("node:fs");
+const log = (entry) => fs.appendFileSync(${JSON.stringify(join(dir, "calls.jsonl"))}, JSON.stringify(entry) + "\\n");
+if (process.argv[2] === "--version") { log({ version: true }); console.log(${JSON.stringify(version)}); process.exit(); }
+log({ args: process.argv.slice(2), cwd: process.cwd(), path: process.env.PATH.split(":")[0], browser: process.env.BROWSER });
+${body}
+`, { mode: 0o755 });
+}
+async function calls(): Promise<Array<Record<string, unknown>>> {
+  try {
+    return (await readFile(join(dir, "calls.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  } catch { return []; }
+}
+
+test("quota runs /usage on agy 1.1.11+ and returns the groups", async () => {
+  await fakeUsageAgy("1.5.25", `console.log(${JSON.stringify(usageReport())});`);
+  const { runtime } = await setup();
+  expect(await runtime.quota?.()).toEqual({ groups: [geminiGroup] });
+  const usage = (await calls()).find((call) => call.args);
+  expect(usage?.args).toEqual(["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"]);
+  expect(usage?.cwd).not.toBe(process.cwd());
+});
+
+test("quota parses a report longer than the 4096-byte capture default", async () => {
+  await fakeUsageAgy("1.5.25", `console.log(${JSON.stringify(usageReport(200_000))});`);
+  const { runtime } = await setup();
+  expect(await runtime.quota?.()).toEqual({ groups: [geminiGroup] });
+});
+
+test.each(["1.1.10", "1.0.9", "0.9.99"])("quota never sends /usage to agy %s", async (version) => {
+  await fakeUsageAgy(version, `console.log(${JSON.stringify(usageReport())});`);
+  const { runtime } = await setup();
+  expect(await runtime.quota?.()).toBeUndefined();
+  expect((await calls()).filter((call) => call.args)).toEqual([]);
+});
+
+test("quota is undefined and runs nothing when agy is missing", async () => {
+  const { runtime } = await setup({ path: join(dir, "absent") });
+  expect(await runtime.quota?.()).toBeUndefined();
+  expect(await calls()).toEqual([]);
+});
+
+test("quota checks the version once per binary", async () => {
+  await fakeUsageAgy("1.5.25", `console.log(${JSON.stringify(usageReport())});`);
+  const { runtime } = await setup();
+  await runtime.quota?.();
+  await runtime.quota?.();
+  expect((await calls()).filter((call) => call.version)).toHaveLength(1);
+});
+
+test("quota is undefined when agy fails or prints something else", async () => {
+  await fakeUsageAgy("1.5.25", "console.error('not signed in'); process.exit(1);");
+  expect(await (await setup()).runtime.quota?.()).toBeUndefined();
+  await fakeUsageAgy("1.5.25", "console.log('Quota:\\nGemini Models 100%');");
+  expect(await (await setup()).runtime.quota?.()).toBeUndefined();
+});
+
+test("quota opens no browser when agy tries to sign in, and removes its stub directory", async () => {
+  await fakeUsageAgy("1.5.25", `
+const { spawnSync } = require("node:child_process");
+const opened = ["open", "xdg-open", process.env.BROWSER].map((command) => spawnSync(command, ["https://accounts.example.test/sign-in"]).status);
+fs.writeFileSync(${JSON.stringify(join(dir, "opened.json"))}, JSON.stringify(opened));
+process.exit(1);
+`);
+  const { runtime } = await setup();
+  expect(await runtime.quota?.()).toBeUndefined();
+  expect(JSON.parse(await readFile(join(dir, "opened.json"), "utf8"))).toEqual([1, 1, 1]);
+  const usage = (await calls()).find((call) => call.args);
+  await expect(readFile(join(String(usage?.path), "open"))).rejects.toThrow();
+});
+
+test("quota kills a hung agy at the deadline", async () => {
+  await fakeUsageAgy("1.5.25", "setInterval(() => {}, 1000);");
+  const extension = createAntigravityExtension({ usageDeadlineMs: 300 });
+  await extension.start({ getConfig: () => ({ extensions: { antigravity: { path: binary } } }) });
+  const [runtime] = extension.getRuntimes();
+  const started = Date.now();
+  expect(await runtime.quota?.()).toBeUndefined();
+  expect(Date.now() - started).toBeLessThan(10_000);
+});
+
+test("quota stops when the caller aborts", async () => {
+  await fakeUsageAgy("1.5.25", "setInterval(() => {}, 1000);");
+  const { runtime } = await setup();
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 200);
+  expect(await runtime.quota?.(controller.signal)).toBeUndefined();
+});

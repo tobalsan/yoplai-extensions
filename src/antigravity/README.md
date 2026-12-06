@@ -26,6 +26,12 @@ Yoplai searches the gateway's PATH and then the login shell's PATH. Set **Binary
 - Antigravity runs tools directly on the gateway. Yoplai automatically allows ACP permission requests that offer an allow option and logs the tool title and choice.
 - Antigravity can call Yoplai tools through the gateway's tool bridge. Yoplai shows the bridge's activity and file cards for `send_file` alongside native Antigravity tool activity.
 
+## Quota rings
+
+On a gateway with `modelQuota.enabled` and quota-hook support, the nav rail shows one ring per Antigravity model group (Gemini; Claude/GPT) with its 5-hour and weekly windows. Yoplai runs `agy -p /usage --output-format json` every few minutes with a private empty working directory and no browser sign-in, so a signed-out CLI never opens a page.
+
+The ring needs `agy` 1.1.11 or later (older versions would send `/usage` to the model), a signed-in CLI and a gateway that supports the `quota()` runtime hook. Otherwise there is no ring. After failures Yoplai polls less often until `agy` works again.
+
 ## Troubleshooting
 
 **Account → Local CLIs** shows whether Antigravity is installed, plus the version and resolved path. If a chat turn reports a sign-in failure, check the CLI's configured sign-in as described in step 1. For other ACP failures, check `~/.gemini/antigravity-cli/log/acp-*.log` on the gateway machine.
