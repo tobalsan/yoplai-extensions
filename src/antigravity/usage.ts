@@ -56,7 +56,7 @@ function groupIdentity(name: string): { id: string; label: string } {
   return { id: lower.trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "other", label: name.trim() };
 }
 
-function parseBucket(raw: unknown): RuntimeQuotaWindow | undefined {
+function parseBucket(raw: unknown, now: number): RuntimeQuotaWindow | undefined {
   const parsed = bucketSchema.safeParse(raw);
   if (!parsed.success || parsed.data.disabled) return undefined;
   const bucket = parsed.data;
@@ -66,16 +66,18 @@ function parseBucket(raw: unknown): RuntimeQuotaWindow | undefined {
   if (!Number.isFinite(reset)) return undefined;
   const kind = windowKind(bucket.window) ?? windowKind(bucket.id) ?? windowKind(bucket.name);
   if (!kind) return undefined;
+  const windowSeconds = kind === "weekly" ? 604800 : 18000;
   return {
     kind,
     usedPercent: Math.round((1 - Math.min(1, Math.max(0, fraction))) * 1e6) / 1e4,
-    resetAt: Math.floor(reset / 1000),
-    windowSeconds: kind === "weekly" ? 604800 : 18000,
+    // agy reports the epoch (1970) as reset time for an unused window: it has not started, so a full window from now.
+    resetAt: reset <= 0 ? Math.floor(now / 1000) + windowSeconds : Math.floor(reset / 1000),
+    windowSeconds,
   };
 }
 
 /** `undefined` when the text is not a successful usage report or has no usable bucket. */
-export function parseUsage(text: string): RuntimeQuota | undefined {
+export function parseUsage(text: string, now: number = Date.now()): RuntimeQuota | undefined {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -85,7 +87,7 @@ export function parseUsage(text: string): RuntimeQuota | undefined {
   const report = reportSchema.safeParse(json);
   if (!report.success) return undefined;
   const groups = report.data.command.data.groups.flatMap((group) => {
-    const windows = group.buckets.flatMap((bucket) => parseBucket(bucket) ?? []);
+    const windows = group.buckets.flatMap((bucket) => parseBucket(bucket, now) ?? []);
     return windows.length ? [{ ...groupIdentity(group.name), windows }] : [];
   });
   return groups.length ? { groups } : undefined;
