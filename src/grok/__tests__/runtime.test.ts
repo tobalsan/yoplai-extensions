@@ -307,6 +307,31 @@ test.each(expiredLoginData)("tells the user to sign in again when the proxy reje
   });
 });
 
+test.each([
+  ["empty data, credential message", `fail(-32603, "Invalid or expired credentials");`],
+  ["generic message, credential text on stderr", `console.error("Unauthorized (401): Invalid or expired credentials"); fail(-32603, "Internal error");`],
+])("tells the user to sign in again (%s)", async (_name, reply) => {
+  await fakeGrok(`
+    if (method === "session/prompt") { ${reply} return; }
+  `);
+  const { runtime, params } = await setup();
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    userFacing: true,
+    message: "Grok is not signed in: run \`grok login\` on this machine, or set XAI_API_KEY",
+  });
+});
+
+test("shows redacted stderr detail behind a generic internal error", async () => {
+  vi.stubEnv("XAI_API_KEY", "example-key");
+  await fakeGrok(`
+    if (method === "session/prompt") { console.error("model overloaded for example-key"); fail(-32603, "Internal error"); return; }
+  `);
+  const { runtime, params } = await setup();
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    userFacing: true, message: "Grok failed: model overloaded for [REDACTED]",
+  });
+});
+
 test("keeps the cause of a non-auth HTTP failure", async () => {
   await fakeGrok(`
     if (method === "session/prompt") {
