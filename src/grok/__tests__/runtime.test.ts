@@ -287,6 +287,63 @@ test("reports the cause Grok puts behind an internal error", async () => {
   });
 });
 
+const expiredLoginData = [
+  ["status and message", `{ message: "Unauthorized (401) from https://cli-chat-proxy.example.test/v1/responses: Invalid or expired credentials (reason=no auth context)\\\\n\\\\n  Model:     grok-example", http_status: 401 }`],
+  ["status only", `{ http_status: 401 }`],
+  ["message only", `{ message: "Invalid or expired credentials" }`],
+  ["plain string", `"Invalid or expired credentials"`],
+] as const;
+
+test.each(expiredLoginData)("tells the user to sign in again when the proxy rejects an expired login (%s)", async (_name, data) => {
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      fail(-32603, "Internal error", ${data}); return;
+    }
+  `);
+  const { runtime, params } = await setup();
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    userFacing: true,
+    message: "Grok is not signed in: run \`grok login\` on this machine, or set XAI_API_KEY",
+  });
+});
+
+test.each([
+  ["empty data, credential message", `fail(-32603, "Invalid or expired credentials");`],
+  ["generic message, credential text on stderr", `console.error("Unauthorized (401): Invalid or expired credentials"); fail(-32603, "Internal error");`],
+])("tells the user to sign in again (%s)", async (_name, reply) => {
+  await fakeGrok(`
+    if (method === "session/prompt") { ${reply} return; }
+  `);
+  const { runtime, params } = await setup();
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    userFacing: true,
+    message: "Grok is not signed in: run \`grok login\` on this machine, or set XAI_API_KEY",
+  });
+});
+
+test("shows redacted stderr detail behind a generic internal error", async () => {
+  vi.stubEnv("XAI_API_KEY", "example-key");
+  await fakeGrok(`
+    if (method === "session/prompt") { console.error("model overloaded for example-key"); fail(-32603, "Internal error"); return; }
+  `);
+  const { runtime, params } = await setup();
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    userFacing: true, message: "Grok failed: model overloaded for [REDACTED]",
+  });
+});
+
+test("keeps the cause of a non-auth HTTP failure", async () => {
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      fail(-32603, "Internal error", { message: "API error (status 400 Bad Request): Incorrect API key provided", http_status: 400 }); return;
+    }
+  `);
+  const { runtime, params } = await setup();
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    userFacing: true, message: "Grok failed: API error (status 400 Bad Request): Incorrect API key provided",
+  });
+});
+
 test("terminates a hung cached sign-in at the deadline", async () => {
   await fakeGrok(`if (method === "authenticate") return;`);
   const { runtime, params } = await setup();
