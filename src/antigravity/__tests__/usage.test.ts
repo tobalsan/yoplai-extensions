@@ -75,13 +75,12 @@ test.each([
   expect(parseUsage(text)).toBeUndefined();
 });
 
-test("an unused bucket with the epoch as reset time resets one full window from now", () => {
-  const now = Date.parse("2026-12-06T19:00:00Z");
+test("an unused bucket with the epoch as reset time keeps resetAt 0 (no deadline)", () => {
   const result = parseUsage(report([{ name: "Claude and GPT models", buckets: [
     bucket("t-w", "weekly", 1, "1970-01-01T00:00:00Z"), bucket("t-5", "5h", 1, "1970-01-01T00:00:00Z"),
-  ] }]), now);
+  ] }]));
   expect(result?.groups[0]?.windows).toEqual([
-    { kind: "weekly", usedPercent: 0, resetAt: 1796583600 + 604800, windowSeconds: 604800 },
-    { kind: "five-hour", usedPercent: 0, resetAt: 1796583600 + 18000, windowSeconds: 18000 },
+    { kind: "weekly", usedPercent: 0, resetAt: 0, windowSeconds: 604800 },
+    { kind: "five-hour", usedPercent: 0, resetAt: 0, windowSeconds: 18000 },
   ]);
 });
