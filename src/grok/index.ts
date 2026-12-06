@@ -33,6 +33,13 @@ const acpCause = (error: AcpError) => {
   const cause = data.message.split(/\r?\n\s*\r?\n/)[0].trim();
   return data.replaces ? cause : `${error.message}: ${cause}`;
 };
+// An expired login reaches the prompt as -32603 "Internal error" with data { message: "Unauthorized (401) ...
+// Invalid or expired credentials ...", http_status: 401 }.
+const authFailureData = z.union([
+  z.object({ http_status: z.literal(401) }),
+  z.object({ message: z.string().regex(/invalid or expired credentials/i) }),
+  z.string().regex(/invalid or expired credentials/i),
+]);
 const initializeSchema = z.object({ _meta: z.object({ modelState: z.object({
   currentModelId: z.string().optional(),
   availableModels: z.array(z.object({
@@ -266,6 +273,7 @@ export function createGrokExtension() {
         if (error instanceof AcpError && error.code === -32000 && (openingSession || /authentication required/i.test(error.message))) {
           throw new UserFacingError(signedOut);
         }
+        if (error instanceof AcpError && authFailureData.safeParse(error.data).success) throw new UserFacingError(signedOut);
         const message = error instanceof AcpExited ? undefined : error instanceof AcpError ? acpCause(error)
           : error instanceof Error ? error.message : String(error);
         const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");

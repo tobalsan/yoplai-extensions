@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Show the signed-out message when Grok rejects an expired login with 401, not "Grok failed: Internal error" (ALG-931).
+
 ### Added
 
 - Add the OpenAI icon to the Codex catalog entry (ALG-927).
