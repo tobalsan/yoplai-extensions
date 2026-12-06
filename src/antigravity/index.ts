@@ -1,6 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { z } from "zod";
 import { AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
@@ -9,6 +9,7 @@ import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent } from "../local-cli/runtime.js";
 import { defineToolExtension } from "../tool-extension.js";
+import { parseUsage } from "./usage.js";
 
 const id = "antigravity";
 const displayName = "Antigravity";
@@ -19,8 +20,23 @@ const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(
 const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
 type ExtensionConfig = { extensions?: Record<string, unknown> };
+/** The first `agy` that understands `-p /usage`; older ones would send it to the model as a prompt. */
+const minUsageVersion = [1, 1, 11];
+const usageArgs = ["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"];
+const usageCaptureLimit = 1024 * 1024;
 
-export function createAntigravityExtension() {
+const atLeast = (version: string, minimum: number[]) => {
+  const parts = version.split(".").map(Number);
+  for (const [index, wanted] of minimum.entries()) {
+    const part = parts[index] ?? 0;
+    if (part !== wanted) return part > wanted;
+  }
+  return true;
+};
+
+export function createAntigravityExtension(options: { usageDeadlineMs?: number } = {}) {
+  const usageDeadlineMs = options.usageDeadlineMs ?? 95_000;
+  const versionCache = new Map<string, boolean>();
   let host: { getConfig(): ExtensionConfig } | undefined;
   const readPath = (agent?: RuntimeAgent) => {
     const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
@@ -62,6 +78,42 @@ export function createAntigravityExtension() {
       return {
         installed: binaryPath !== undefined, loginCommand, ...(binaryPath ? { binaryPath } : {}), ...(version ? { version } : {}),
       };
+    },
+    async quota(signal?: AbortSignal) {
+      try {
+        const binary = await resolveBinary(readPath());
+        if (!binary || signal?.aborted) return undefined;
+        const { mtimeMs, size } = await stat(binary.path);
+        const cacheKey = `${binary.path}:${mtimeMs}:${size}`;
+        let supported = versionCache.get(cacheKey);
+        if (supported === undefined) {
+          const result = await runCli(binary, ["--version"], { signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]) });
+          const version = result.code === 0 ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
+          if (!version) return undefined;
+          supported = atLeast(version, minUsageVersion);
+          versionCache.set(cacheKey, supported);
+        }
+        if (!supported) return undefined;
+        // A signed-out `agy` may start Google sign-in through `open`, `xdg-open` or $BROWSER; fail those silently.
+        const scratch = await mkdtemp(join(tmpdir(), "yoplai-antigravity-usage-"));
+        try {
+          const stubs = join(scratch, "bin");
+          const cwd = join(scratch, "cwd");
+          await Promise.all([mkdir(stubs), mkdir(cwd)]);
+          for (const name of ["open", "xdg-open"]) await writeFile(join(stubs, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+          const result = await runCli(binary, usageArgs, {
+            cwd,
+            env: { PATH: [stubs, binary.env?.PATH ?? process.env.PATH].filter(Boolean).join(delimiter), BROWSER: join(stubs, "open") },
+            captureLimit: usageCaptureLimit,
+            signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(usageDeadlineMs)]),
+          });
+          return result.code === 0 ? parseUsage(result.stdout) : undefined;
+        } finally {
+          await rm(scratch, { recursive: true, force: true });
+        }
+      } catch {
+        return undefined;
+      }
     },
     async listModels() {
       return await probe(5000, async (signal) => {

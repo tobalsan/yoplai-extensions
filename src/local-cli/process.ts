@@ -11,6 +11,8 @@ type CliOptions = {
   input?: string;
   onLine?(line: string): void | Promise<void>;
   signal?: AbortSignal;
+  /** Bytes of stdout and stderr kept (the last ones). Default 4096. */
+  captureLimit?: number;
 };
 
 async function* stdoutLines(stdout: Readable) {
@@ -27,7 +29,7 @@ async function* stdoutLines(stdout: Readable) {
 export async function runCli(binary: CliBinary, args: string[], options: CliOptions) {
   const { signal } = options;
   if (signal?.aborted) return { code: null, stdout: "", stderr: "", aborted: true };
-  const captureLimit = 4096;
+  const captureLimit = options.captureLimit ?? 4096;
   const tail = (buffer: Buffer, chunk: Buffer) => Buffer.from(
     (chunk.length >= captureLimit ? chunk : Buffer.concat([buffer, chunk])).subarray(-captureLimit),
   );

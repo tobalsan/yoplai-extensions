@@ -8,6 +8,7 @@
 
 ### Added
 
+- Antigravity reports its quota per model group through a new optional `quota()` runtime hook, so the nav rail can show Antigravity rings (ALG-936).
 - Add the OpenAI icon to the Codex catalog entry (ALG-927).
 - Add the Grok icon to the Grok catalog entry (ALG-927).
 - Add the OpenCode icon to the OpenCode catalog entry (ALG-927).
