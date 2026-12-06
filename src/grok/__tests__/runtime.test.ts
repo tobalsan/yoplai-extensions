@@ -250,6 +250,7 @@ test("prefers a saved grok login over XAI_API_KEY", async () => {
   `);
   const { runtime, params } = await setup();
   expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  // Grok 1.0.104 omits cached_token when the saved login is missing or expired.
   await fakeGrok(`
     if (method === "initialize") {
       reply({ protocolVersion: 1, authMethods: [{ id: "grok.com" }] }); return;

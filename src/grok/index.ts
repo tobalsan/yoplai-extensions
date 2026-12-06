@@ -47,8 +47,9 @@ const processOptions = {
 };
 type ExtensionConfig = { extensions?: Record<string, unknown> };
 
-// Grok advertises cached_token only when `grok login` saved a token. Like the CLI,
-// a saved login wins over XAI_API_KEY: the key route fails at prompt time when both exist.
+// Grok advertises cached_token only for a usable `grok login`; it omits it when the saved
+// login is missing or expired and cannot refresh. Like the CLI, a usable login wins over
+// XAI_API_KEY: the key route fails at prompt time when both exist.
 async function authenticate(acp: ReturnType<typeof startAcp>, initialized: unknown) {
   const methods = authMethodsSchema.safeParse(initialized).data?.authMethods;
   const cachedLogin = methods?.some(({ id }) => id === "cached_token") === true;
@@ -111,6 +112,8 @@ export function createGrokExtension() {
         const getVersion = runCli(binary, ["--version"], options).then((result) => {
           if (result.code === 0) version = result.stdout.match(/\d+\.\d+\.\d+/)?.[0];
         });
+        // A turn falls back to the key whenever no usable login is advertised, so a key means signed in.
+        // `grok models` cannot check the login here: it reports the key route whenever the key is set.
         if (hasApiKey()) {
           signedIn = true;
           await getVersion;
