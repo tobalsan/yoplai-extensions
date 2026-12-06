@@ -241,6 +241,51 @@ test("uses a nonblank API key and makes authentication failures actionable", asy
   ]);
 });
 
+test("prefers a saved grok login over XAI_API_KEY", async () => {
+  vi.stubEnv("XAI_API_KEY", "example-key");
+  await fakeGrok(`
+    if (method === "initialize") {
+      reply({ protocolVersion: 1, authMethods: [{ id: "cached_token" }, { id: "grok.com" }] }); return;
+    }
+  `);
+  const { runtime, params } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  await fakeGrok(`
+    if (method === "initialize") {
+      reply({ protocolVersion: 1, authMethods: [{ id: "grok.com" }] }); return;
+    }
+  `);
+  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  expect((await requests()).filter(({ method }) => method === "authenticate").map(({ params }) => params)).toEqual([
+    { methodId: "cached_token" },
+    { methodId: "xai.api_key" },
+  ]);
+});
+
+test("reports the cause Grok puts behind an internal error", async () => {
+  vi.stubEnv("XAI_API_KEY", "example-key");
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      fail(-32603, "Internal error", {
+        message: "Unauthorized (401) from https://cli-chat-proxy.grok.com/v1/responses: key example-key\\n\\n  Model:     grok-4.7\\n  Auth:      Oidc",
+      }); return;
+    }
+  `);
+  const { runtime, params } = await setup();
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    userFacing: true,
+    message: "Grok failed: Unauthorized (401) from https://cli-chat-proxy.grok.com/v1/responses: key [REDACTED]",
+  });
+  await fakeGrok(`
+    if (method === "session/set_config_option") {
+      fail(-32602, "Invalid params", "unknown model id"); return;
+    }
+  `);
+  await expect(runtime.run({ ...params, model: { model: "grok-4.7-build-fast" } })).rejects.toMatchObject({
+    userFacing: true, message: "Grok failed: Invalid params: unknown model id",
+  });
+});
+
 test("terminates a hung cached sign-in at the deadline", async () => {
   await fakeGrok(`if (method === "authenticate") return;`);
   const { runtime, params } = await setup();

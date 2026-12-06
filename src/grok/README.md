@@ -3,7 +3,7 @@
 Run a Yoplai agent in its workspace with Grok Build installed on the gateway machine.
 
 1. Install Grok Build on the gateway machine with `curl -fsSL https://x.ai/cli/install.sh | bash`.
-2. Run `grok login` on that machine or set `XAI_API_KEY` in the gateway process environment.
+2. Run `grok login` on that machine or set `XAI_API_KEY` in the gateway process environment. A saved `grok login` takes precedence over `XAI_API_KEY`, as it does in the Grok CLI.
 3. Install **Grok** from **Admin → Extensions** on a single-user gateway running Yoplai `0.30.0-0` or later. Enable Durable mode and set the agent's runtime in `agent.yaml`.
 
 ```yaml

@@ -20,6 +20,19 @@ const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(
 const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
 const missingSession = z.object({ code: z.literal("FS_NOT_FOUND") });
+const authMethodsSchema = z.object({ authMethods: z.array(z.object({ id: z.string() })) });
+// Grok puts the cause of a generic JSON-RPC error in data: { message } or a plain string.
+const errorDataSchema = z.union([
+  z.object({ message: z.string().trim().min(1) }).transform(({ message }) => ({ message, replaces: true })),
+  z.string().trim().min(1).transform((message) => ({ message, replaces: false })),
+]);
+const acpCause = (error: AcpError) => {
+  const data = errorDataSchema.safeParse(error.data).data;
+  if (!data) return error.message;
+  // Drop the model, auth, and version details that Grok appends after a blank line.
+  const cause = data.message.split(/\r?\n\s*\r?\n/)[0].trim();
+  return data.replaces ? cause : `${error.message}: ${cause}`;
+};
 const initializeSchema = z.object({ _meta: z.object({ modelState: z.object({
   currentModelId: z.string().optional(),
   availableModels: z.array(z.object({
@@ -34,8 +47,12 @@ const processOptions = {
 };
 type ExtensionConfig = { extensions?: Record<string, unknown> };
 
-async function authenticate(acp: ReturnType<typeof startAcp>) {
-  if (hasApiKey()) return acp.request("authenticate", { methodId: "xai.api_key" });
+// Grok advertises cached_token only when `grok login` saved a token. Like the CLI,
+// a saved login wins over XAI_API_KEY: the key route fails at prompt time when both exist.
+async function authenticate(acp: ReturnType<typeof startAcp>, initialized: unknown) {
+  const methods = authMethodsSchema.safeParse(initialized).data?.authMethods;
+  const cachedLogin = methods?.some(({ id }) => id === "cached_token") === true;
+  if (hasApiKey() && !cachedLogin) return acp.request("authenticate", { methodId: "xai.api_key" });
   let deadline: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
@@ -183,11 +200,12 @@ export function createGrokExtension() {
       abortSignal.addEventListener("abort", stop, { once: true });
       if (abortSignal.aborted) stop();
       try {
-        const models = initializeSchema.safeParse(await acp.initialize()).data?._meta.modelState;
+        const initialized = await acp.initialize();
+        const models = initializeSchema.safeParse(initialized).data?._meta.modelState;
         abortSignal.throwIfAborted();
         modelUsed = models?.currentModelId ?? "default";
         openingSession = true;
-        await authenticate(acp);
+        await authenticate(acp, initialized);
         abortSignal.throwIfAborted();
         const sessionParams = { cwd, _meta: { rules: text }, mcpServers: mcp ? [{
           type: "http", name: "yoplai", url: mcp.url,
@@ -245,7 +263,8 @@ export function createGrokExtension() {
         if (error instanceof AcpError && error.code === -32000 && (openingSession || /authentication required/i.test(error.message))) {
           throw new UserFacingError(signedOut);
         }
-        const message = error instanceof AcpExited ? undefined : error instanceof Error ? error.message : String(error);
+        const message = error instanceof AcpExited ? undefined : error instanceof AcpError ? acpCause(error)
+          : error instanceof Error ? error.message : String(error);
         const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
         const details = message || stderr || diagnostics.errorCode
           || (diagnostics.code == null ? "process terminated" : `exit code ${diagnostics.code}`);

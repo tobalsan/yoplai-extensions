@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- Grok agents use the saved `grok login` when `XAI_API_KEY` is also set, instead of failing every turn with "Grok failed: Internal error". Grok errors now show the cause that Grok reports (ALG-800).
 - Preserve Unicode line separators inside local CLI JSON records, including Claude Code replies (ALG-918).
 - Show streamed Claude Code subagent output once and preserve the main reply when it arrives without deltas (ALG-712).
 - Continue web interviews in the originating Durable Main or private thread on supported gateways (ALG-895).
