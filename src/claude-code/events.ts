@@ -265,11 +265,12 @@ export class ClaudeTurn {
       }
       const id = event.message?.id;
       // Each main-thread call carries its own usage; the last one is the context size. `result.usage` is a turn sum.
-      const callUsage = main && event.message?.usage && modelUsage({
-        input: event.message.usage.input_tokens, output: event.message.usage.output_tokens,
-        cacheRead: event.message.usage.cache_read_input_tokens, cacheWrite: event.message.usage.cache_creation_input_tokens,
-      });
-      if (callUsage) this.lastUsage = callUsage;
+      const callUsage = main ? modelUsage({
+        input: event.message?.usage?.input_tokens, output: event.message?.usage?.output_tokens,
+        cacheRead: event.message?.usage?.cache_read_input_tokens, cacheWrite: event.message?.usage?.cache_creation_input_tokens,
+      }) : undefined;
+      // A final call without usable usage must not leave an earlier call's size behind.
+      if (main) this.lastUsage = callUsage;
       const streamed = this.streamed.get(parent);
       const kinds = streamed && streamed.messageId === id ? streamed.kinds : undefined;
       if (main) {

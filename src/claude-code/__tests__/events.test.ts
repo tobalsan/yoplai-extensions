@@ -259,3 +259,12 @@ test.each([
   expect(usageOf(history)).toEqual([undefined]);
   expect(history).toContainEqual({ type: "assistant_text", text: "Kept text" });
 });
+
+test("omits usage when the final main-thread call has all-zero usage", async () => {
+  const { accept, turn, history } = setup();
+  await accept(assistant({ input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 500 }));
+  await accept({ type: "assistant", message: { id: "msg2", content: [{ type: "text", text: "done" }], usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
+  await accept({ type: "result", result: "done" });
+  turn.finish();
+  expect(usageOf(history)).toEqual([undefined]);
+});

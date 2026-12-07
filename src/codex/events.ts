@@ -79,7 +79,7 @@ export class CodexEvents {
       const usage = typeof input === "number" && input >= 0 ? modelUsage({
         input: Math.max(input - cached, 0), output: last?.outputTokens, cacheRead: cached, cacheWrite: last?.cacheWriteInputTokens,
       }) : undefined;
-      if (usage) this.lastUsage = usage;
+      if (last) this.lastUsage = usage;
       return;
     }
     if (method === "item/agentMessage/delta" && itemId && delta) {
