@@ -72,6 +72,29 @@ export class ClaudeTurn {
     this.credentials = environmentCredentials(params.env);
   }
 
+  private redactToolText(text: string): string {
+    for (const credential of this.credentials) text = text.replaceAll(credential, "[REDACTED]");
+    return text;
+  }
+
+  private redactToolArguments(value: unknown): unknown {
+    if (typeof value === "string") return this.redactToolText(value);
+    if (Array.isArray(value)) return value.map((item) => this.redactToolArguments(item));
+    if (value !== null && typeof value === "object") {
+      const entries = Object.entries(value).map(([key, item]) => ({ key, item, redactedKey: this.redactToolText(key) }));
+      const usedKeys = new Set(entries.filter(({ key, redactedKey }) => key === redactedKey).map(({ key }) => key));
+      return Object.fromEntries(entries.map(({ key, item, redactedKey }) => {
+        let outputKey = redactedKey;
+        if (key !== redactedKey) {
+          for (let suffix = 2; usedKeys.has(outputKey); suffix++) outputKey = `${redactedKey}-${suffix}`;
+          usedKeys.add(outputKey);
+        }
+        return [outputKey, this.redactToolArguments(item)];
+      }));
+    }
+    return value;
+  }
+
   private emit(type: DeltaKind, data: string) {
     this.params.onEvent({ type, data });
     this.params.onHistoryEvent({
@@ -251,10 +274,11 @@ export class ClaudeTurn {
           const tool = { name: display?.name ?? block.name, parentToolCallId: parent ?? undefined, bridgeName };
           this.tools.set(block.id, tool);
           const identity = { id: block.id, name: tool.name, ...(parent ? { parentToolCallId: parent } : {}), ...(display?.view ? { view: display.view } : {}) };
+          const args = this.redactToolArguments(block.input);
           this.emissions.push(() => {
             this.params.onEvent({ type: "tool_start", toolName: tool.name });
-            this.params.onEvent({ type: "tool_call", ...identity, arguments: block.input });
-            this.params.onHistoryEvent({ type: "tool_call", ...identity, args: block.input, timestamp: Date.now() });
+            this.params.onEvent({ type: "tool_call", ...identity, arguments: args });
+            this.params.onHistoryEvent({ type: "tool_call", ...identity, args, timestamp: Date.now() });
           });
           this.drainEmissions();
         }
@@ -277,7 +301,7 @@ export class ClaudeTurn {
         const display = tool.bridgeName ? this.mcp?.resolveTool(tool.bridgeName, id, "result") : undefined;
         if (display?.hidden) continue;
         const result = {
-          id, name: display?.name ?? tool.name, content: resultText(block.content), isError: block.is_error === true,
+          id, name: display?.name ?? tool.name, content: this.redactToolText(resultText(block.content)), isError: block.is_error === true,
           ...(tool.parentToolCallId ? { parentToolCallId: tool.parentToolCallId } : {}),
           ...(display?.view ? { view: display.view } : {}),
         };

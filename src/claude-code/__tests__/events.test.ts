@@ -151,6 +151,41 @@ test.each([
   expectText(["Before ", redacted]);
 });
 
+test("redacts Claude tool arguments and result content in both callbacks", async () => {
+  const otherCredential = "demo-token-B20";
+  const { accept, stream, history } = setup({ ANTHROPIC_API_KEY: credential, OTHER_TOKEN: otherCredential });
+  const input = {
+    values: ["unchanged", 42, true, null, {
+      [`key-${credential}`]: `Before ${credential} after.`,
+      [`key-${otherCredential}`]: `Also ${otherCredential}.`,
+      "key-[REDACTED]": "Harmless sibling.",
+      "key-[REDACTED]-2": "Harmless suffixed sibling.",
+    }],
+    ["__proto__"]: { value: credential },
+  };
+  const args = {
+    values: ["unchanged", 42, true, null, {
+      "key-[REDACTED]-3": "Before [REDACTED] after.",
+      "key-[REDACTED]-4": "Also [REDACTED].",
+      "key-[REDACTED]": "Harmless sibling.",
+      "key-[REDACTED]-2": "Harmless suffixed sibling.",
+    }],
+    ["__proto__"]: { value: "[REDACTED]" },
+  };
+  await accept({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool", name: "Read", input }] } });
+  await accept({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tool", content: [
+    { type: "text", text: `Read ${credential}.` }, { type: "text", text: "Unchanged." },
+  ] }] } });
+  const result = { type: "tool_result", id: "tool", name: "Read", content: "Read [REDACTED].\nUnchanged.", isError: false };
+  expect(stream).toStrictEqual([
+    { type: "tool_start", toolName: "Read" },
+    { type: "tool_call", id: "tool", name: "Read", arguments: args },
+    { type: "tool_end", toolName: "Read", isError: false },
+    result,
+  ]);
+  expect(history).toStrictEqual([{ type: "tool_call", id: "tool", name: "Read", args }, result]);
+});
+
 test("keeps tool calls and results at their original positions relative to held text", async () => {
   const { accept, stream, history, expectText } = setup();
   await accept(delta(`Before ${prefix}`));
