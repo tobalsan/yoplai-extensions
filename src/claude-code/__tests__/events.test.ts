@@ -153,23 +153,26 @@ test.each([
 
 test("redacts Claude tool arguments and result content in both callbacks", async () => {
   const otherCredential = "demo-token-B20";
-  const { accept, stream, history } = setup({ ANTHROPIC_API_KEY: credential, OTHER_TOKEN: otherCredential });
+  const numericPin = "482913";
+  const { accept, stream, history } = setup({ ANTHROPIC_API_KEY: credential, OTHER_TOKEN: otherCredential, DEVICE_PASSWORD: numericPin });
   const input = {
-    values: ["unchanged", 42, true, null, {
+    values: ["unchanged", 42, Number(numericPin), true, null, {
       [`key-${credential}`]: `Before ${credential} after.`,
       [`key-${otherCredential}`]: `Also ${otherCredential}.`,
       "key-[REDACTED]": "Harmless sibling.",
       "key-[REDACTED]-2": "Harmless suffixed sibling.",
     }],
+    pin: Number(numericPin),
     ["__proto__"]: { value: credential },
   };
   const args = {
-    values: ["unchanged", 42, true, null, {
+    values: ["unchanged", 42, "[REDACTED]", true, null, {
       "key-[REDACTED]-3": "Before [REDACTED] after.",
       "key-[REDACTED]-4": "Also [REDACTED].",
       "key-[REDACTED]": "Harmless sibling.",
       "key-[REDACTED]-2": "Harmless suffixed sibling.",
     }],
+    pin: "[REDACTED]",
     ["__proto__"]: { value: "[REDACTED]" },
   };
   await accept({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool", name: "Read", input }] } });

@@ -79,6 +79,7 @@ export class ClaudeTurn {
 
   private redactToolArguments(value: unknown): unknown {
     if (typeof value === "string") return this.redactToolText(value);
+    if (typeof value === "number" && this.credentials.includes(String(value))) return "[REDACTED]";
     if (Array.isArray(value)) return value.map((item) => this.redactToolArguments(item));
     if (value !== null && typeof value === "object") {
       const entries = Object.entries(value).map(([key, item]) => ({ key, item, redactedKey: this.redactToolText(key) }));
