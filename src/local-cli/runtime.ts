@@ -58,13 +58,22 @@ export type StreamEvent =
   | ({ type: "tool_call"; arguments: unknown; view?: ToolView } & ToolIdentity)
   | ({ type: "tool_result" } & ToolResult);
 
+export type ModelUsage = {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  totalTokens: number;
+  cost?: { input: number; output: number; total: number };
+};
+
 export type HistoryEvent = { timestamp: number } & (
   | { type: "user"; text: string; attachments?: FileAttachment[] }
   | { type: "system_prompt" | "assistant_text" | "assistant_thinking"; text: string }
   | { type: "system_context"; context: unknown; rendered: string }
   | ({ type: "tool_call"; args: unknown; view?: ToolView } & ToolIdentity)
   | ({ type: "tool_result" } & ToolResult)
-  | { type: "meta"; provider: string; model?: string; stopReason?: string }
+  | { type: "meta"; provider: string; model?: string; stopReason?: string; usage?: ModelUsage }
   | { type: "turn_end" }
 );
 

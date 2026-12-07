@@ -430,3 +430,58 @@ test("redacts the turn bearer from tool diagnostics before stream and history de
   expect(history).toContainEqual(expect.objectContaining(diagnostic));
   expect(JSON.stringify({ stream, history })).not.toContain(token);
 });
+
+const tokenUsage = (last: Record<string, unknown>, totalTokens: number) => ({
+  method: "thread/tokenUsage/updated",
+  params: {
+    threadId: "thread-fixture", turnId: "turn-fixture",
+    tokenUsage: {
+      total: { inputTokens: totalTokens, cachedInputTokens: 0, outputTokens: 0, totalTokens },
+      last, modelContextWindow: 258400,
+    },
+  },
+});
+
+test("reports the last call's usage with cached tokens split out, not the cumulative total", async () => {
+  const { runtime, params, history } = await setup({ events: [
+    tokenUsage({ inputTokens: 1000, cachedInputTokens: 800, cacheWriteInputTokens: 0, outputTokens: 10, totalTokens: 1010 }, 1010),
+    tokenUsage({ inputTokens: 1100, cachedInputTokens: 900, cacheWriteInputTokens: 0, outputTokens: 20, totalTokens: 1120 }, 2130),
+    tokenUsage({ inputTokens: 1200, cachedInputTokens: 1000, cacheWriteInputTokens: 50, outputTokens: 30, totalTokens: 1230 }, 3360),
+  ] });
+  await runtime.run(params);
+  expect(history.filter(({ type }) => type === "meta")).toMatchObject([{
+    usage: { input: 200, output: 30, cacheRead: 1000, cacheWrite: 50, totalTokens: 1280 },
+  }]);
+});
+
+test("omits usage when the final update is unusable after a valid one", async () => {
+  const { runtime, params, history } = await setup({ events: [
+    tokenUsage({ inputTokens: 1000, cachedInputTokens: 800, outputTokens: 10 }, 1010),
+    tokenUsage({ inputTokens: "unknown" }, 2000),
+  ] });
+  await runtime.run(params);
+  expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+  expect(history.at(-1)).toMatchObject({ type: "turn_end" });
+});
+
+test("omits usage when the final update has a null last after a valid one", async () => {
+  const { runtime, params, history } = await setup({ events: [
+    tokenUsage({ inputTokens: 1000, cachedInputTokens: 800, outputTokens: 10 }, 1010),
+    { method: "thread/tokenUsage/updated", params: { threadId: "thread-fixture", turnId: "turn-fixture", tokenUsage: { last: null } } },
+  ] });
+  await runtime.run(params);
+  expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+  expect(history.at(-1)).toMatchObject({ type: "turn_end" });
+});
+
+test.each([
+  ["no update", []],
+  ["a non-numeric last", [tokenUsage({ inputTokens: "many", cachedInputTokens: 1 }, 5)]],
+  ["a negative last", [tokenUsage({ inputTokens: -4, outputTokens: 2 }, 5)]],
+  ["no last", [{ method: "thread/tokenUsage/updated", params: { threadId: "thread-fixture", turnId: "turn-fixture", tokenUsage: {} } }]],
+])("omits usage and still completes with %s", async (_name, events) => {
+  const { runtime, params, history } = await setup({ events });
+  await runtime.run(params);
+  expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+  expect(history.at(-1)).toMatchObject({ type: "turn_end" });
+});

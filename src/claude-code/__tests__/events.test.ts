@@ -228,3 +228,43 @@ test.each([false, true])("on abort drops possible credentials but retains queued
   turn.finish();
   expectText(["Before ", "Nested ", " (other)."]);
 });
+
+const usageOf = (history: { type: string; usage?: unknown }[]) =>
+  history.flatMap((event) => event.type === "meta" ? [event.usage] : []);
+const assistant = (usage: unknown, parent_tool_use_id?: string, text = "ok") => ({
+  type: "assistant", parent_tool_use_id, message: { id: "msg", content: [{ type: "text", text }], usage },
+});
+
+test("reports the last main-thread call's usage, ignoring sub-agent calls and the result sum", async () => {
+  const { accept, turn, history } = setup();
+  await accept(assistant({ input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 500 }));
+  await accept(assistant({ input_tokens: 3, output_tokens: 20, cache_read_input_tokens: 1800, cache_creation_input_tokens: 200 }));
+  await accept(assistant({ input_tokens: 9, output_tokens: 99, cache_read_input_tokens: 9999, cache_creation_input_tokens: 9999 }, "toolu_sub"));
+  await accept({ type: "result", result: "ok", usage: { input_tokens: 14, output_tokens: 129, cache_read_input_tokens: 12799, cache_creation_input_tokens: 10699 } });
+  turn.finish();
+  expect(usageOf(history)).toEqual([
+    { input: 3, output: 20, cacheRead: 1800, cacheWrite: 200, totalTokens: 2023 },
+  ]);
+});
+
+test.each([
+  ["missing", undefined],
+  ["malformed", { input_tokens: "lots", cache_read_input_tokens: -1 }],
+  ["all zero (synthetic)", { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }],
+])("omits usage but keeps the text when usage is %s", async (_name, usage) => {
+  const { accept, turn, history } = setup();
+  await accept(assistant(usage, undefined, "Kept text"));
+  await accept({ type: "result", result: "Kept text" });
+  turn.finish();
+  expect(usageOf(history)).toEqual([undefined]);
+  expect(history).toContainEqual({ type: "assistant_text", text: "Kept text" });
+});
+
+test("omits usage when the final main-thread call has all-zero usage", async () => {
+  const { accept, turn, history } = setup();
+  await accept(assistant({ input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 500 }));
+  await accept({ type: "assistant", message: { id: "msg2", content: [{ type: "text", text: "done" }], usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
+  await accept({ type: "result", result: "done" });
+  turn.finish();
+  expect(usageOf(history)).toEqual([undefined]);
+});

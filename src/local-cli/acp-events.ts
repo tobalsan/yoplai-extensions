@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { HistoryEvent, RuntimeRunParams } from "./runtime.js";
+import type { HistoryEvent, ModelUsage, RuntimeRunParams } from "./runtime.js";
 
 const updateSchema = z.object({
   update: z.object({
@@ -9,6 +9,7 @@ const updateSchema = z.object({
     name: z.string().optional(),
     title: z.string().optional(),
     status: z.string().optional(),
+    used: z.unknown(),
     rawInput: z.unknown(),
     content: z.unknown(),
   }),
@@ -21,6 +22,7 @@ type UntimedHistoryEvent<T = HistoryEvent> = T extends HistoryEvent ? Omit<T, "t
 export class AcpTurn {
   private messageId?: string;
   private text = "";
+  private used = 0;
   private readonly tools = new Map<string, { name: string; args: unknown; finished: boolean; stream: boolean }>();
 
   constructor(
@@ -36,6 +38,12 @@ export class AcpTurn {
     if (method !== "session/update") return;
     const update = updateSchema.safeParse(params).data?.update;
     if (!update) return;
+    if (update.sessionUpdate === "usage_update") {
+      // `used` is the context size of the last model call; the prompt response only has a turn-wide sum.
+      const used = z.number().positive().finite().safeParse(update.used).data;
+      if (used !== undefined) this.used = used;
+      return;
+    }
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
       this.tool(update);
       return;
@@ -87,6 +95,10 @@ export class AcpTurn {
       this.params.onEvent({ type: "tool_result", ...result });
     }
     this.history({ type: "tool_result", ...result });
+  }
+
+  usage(): ModelUsage | undefined {
+    return this.used > 0 ? { input: this.used, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: this.used } : undefined;
   }
 
   reply() { return { text: this.text }; }

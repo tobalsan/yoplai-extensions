@@ -221,7 +221,7 @@ export function createOpenCodeExtension() {
       }
       const aborted = abortSignal.aborted || stopReason === "cancelled";
       if (aborted) stopReason ??= "cancelled";
-      turn.history({ type: "meta", provider: id, model: modelUsed, stopReason });
+      turn.history({ type: "meta", provider: id, model: modelUsed, stopReason, usage: turn.usage() });
       turn.history({ type: "turn_end" });
       if (aborted) return { ...turn.reply(), aborted: true };
       if (failure) {

@@ -558,3 +558,41 @@ test("lists the advertised models from initialize alone and returns no rows if t
   await fakeGrok("", "process.exit(1);");
   expect(await runtime.listModels()).toEqual([]);
 });
+
+test("reports the last call's usage from _meta, with cached tokens split out, not the turn sum", async () => {
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      chunk("Hello!");
+      reply({ stopReason: "end_turn", _meta: {
+        inputTokens: 1500, outputTokens: 40, cachedReadTokens: 1200,
+        usage: { modelCalls: 3, inputTokens: 4300, outputTokens: 90, cachedReadTokens: 3500 },
+      } });
+      return;
+    }
+  `);
+  const { runtime, params, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  expect(history.find(({ type }) => type === "meta")).toMatchObject({
+    type: "meta", provider: "grok",
+    usage: { input: 300, output: 40, cacheRead: 1200, cacheWrite: 0, totalTokens: 1540 },
+  });
+});
+
+test.each([
+  ["missing", undefined],
+  ["not an object", "oops"],
+  ["non-numeric", { inputTokens: "many", outputTokens: 3 }],
+  ["negative", { inputTokens: -5, outputTokens: 3 }],
+])("omits usage and still succeeds when _meta is %s", async (_name, value) => {
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      chunk("Hello!");
+      reply({ stopReason: "end_turn", _meta: ${JSON.stringify(value)} });
+      return;
+    }
+  `);
+  const { runtime, params, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  expect(history.find(({ type }) => type === "meta")).toMatchObject({ type: "meta" });
+  expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+});

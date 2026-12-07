@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { environmentCredentials, redact } from "../local-cli/errors.js";
-import type { RuntimeMcp, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { ModelUsage, RuntimeMcp, RuntimeRunParams } from "../local-cli/runtime.js";
+import { modelUsage } from "../local-cli/usage.js";
 
 const yoplaiToolPrefix = "mcp__yoplai__";
 
@@ -17,6 +18,14 @@ const content = z.object({
   is_error: z.boolean().optional(),
 });
 
+// Values are checked by modelUsage, so a bad field never drops the event and its text.
+const usage = z.object({
+  input_tokens: z.unknown(),
+  output_tokens: z.unknown(),
+  cache_read_input_tokens: z.unknown(),
+  cache_creation_input_tokens: z.unknown(),
+}).optional().catch(undefined);
+
 const output = z.object({
   type: z.string(),
   session_id: z.string().optional(),
@@ -32,6 +41,7 @@ const output = z.object({
     id: z.string().optional(),
     content: z.array(content).optional(),
     stop_reason: z.string().nullish(),
+    usage,
   }).optional(),
   result: z.string().optional(),
   stop_reason: z.string().nullish(),
@@ -60,6 +70,7 @@ export class ClaudeTurn {
   private result?: string;
   private receivedResult = false;
   private apiError?: string;
+  private lastUsage?: ModelUsage;
   failure?: string;
   hasContent = false;
   private readonly tools = new Map<string, { name: string; bridgeName?: string; parentToolCallId?: string }>();
@@ -253,6 +264,13 @@ export class ClaudeTurn {
         return;
       }
       const id = event.message?.id;
+      // Each main-thread call carries its own usage; the last one is the context size. `result.usage` is a turn sum.
+      const callUsage = main ? modelUsage({
+        input: event.message?.usage?.input_tokens, output: event.message?.usage?.output_tokens,
+        cacheRead: event.message?.usage?.cache_read_input_tokens, cacheWrite: event.message?.usage?.cache_creation_input_tokens,
+      }) : undefined;
+      // A final call without usable usage must not leave an earlier call's size behind.
+      if (main) this.lastUsage = callUsage;
       const streamed = this.streamed.get(parent);
       const kinds = streamed && streamed.messageId === id ? streamed.kinds : undefined;
       if (main) {
@@ -330,7 +348,8 @@ export class ClaudeTurn {
     this.endAllText();
     if (!this.receivedResult) return;
     this.params.onHistoryEvent({
-      type: "meta", provider: "claude-code", model: this.model, stopReason: this.stopReason, timestamp: Date.now(),
+      type: "meta", provider: "claude-code", model: this.model, stopReason: this.stopReason,
+      usage: this.lastUsage, timestamp: Date.now(),
     });
     this.params.onHistoryEvent({ type: "turn_end", timestamp: Date.now() });
   }

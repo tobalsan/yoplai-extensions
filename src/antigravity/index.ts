@@ -254,7 +254,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
         diagnostics = await client.close();
       }
       const aborted = abortSignal.aborted || stopReason === "cancelled";
-      turn.history({ type: "meta", provider: id, model: modelUsed, stopReason: aborted ? "cancelled" : stopReason });
+      turn.history({ type: "meta", provider: id, model: modelUsed, stopReason: aborted ? "cancelled" : stopReason, usage: turn.usage() });
       turn.history({ type: "turn_end" });
       const reply = { text: note + turn.reply().text };
       if (aborted) return { ...reply, aborted: true };
