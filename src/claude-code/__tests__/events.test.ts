@@ -1,0 +1,192 @@
+import { expect, test } from "vitest";
+import type { HistoryEvent, StreamEvent } from "../../local-cli/runtime.js";
+import { ClaudeTurn } from "../events.js";
+
+const prefix = "sk-";
+const suffix = "demo-A19";
+const credential = prefix + suffix;
+const frame = (type: string, parent_tool_use_id?: string) => ({ type: "stream_event", parent_tool_use_id, event: { type } });
+const delta = (text: string, parent_tool_use_id?: string) => ({ type: "stream_event", parent_tool_use_id, event: {
+  type: "content_block_delta", delta: { type: "text_delta", text },
+} });
+
+function setup(env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: credential }) {
+  const abort = new AbortController();
+  const stream: StreamEvent[] = [];
+  const history: Omit<HistoryEvent, "timestamp">[] = [];
+  const turn = new ClaudeTurn({
+    agent: { model: { model: "default" } }, workspaceDir: "", message: "",
+    env, abortSignal: abort.signal,
+    host: {
+      sessionMeta: { read: async () => undefined, write: async () => {} },
+      systemPrompt: async () => ({ text: "" }),
+      normalizeAttachments: async (files) => files,
+    },
+    onEvent: (event) => stream.push(event),
+    onHistoryEvent: ({ timestamp: _, ...event }) => history.push(event),
+  });
+  const accept = (event: unknown) => turn.accept(JSON.stringify(event));
+  const expectText = (chunks: string[]) => {
+    expect(stream).toEqual(chunks.map((data) => ({ type: "text", data })));
+    expect(history.filter(({ type }) => type === "assistant_text")).toEqual(
+      chunks.map((text) => ({ type: "assistant_text", text })),
+    );
+  };
+  return { abort, accept, turn, stream, history, expectText };
+}
+
+test.each(["full", "split"])("redacts a %s environment credential in both Claude callbacks without duplicating text", async (mode) => {
+  const { accept, turn, expectText } = setup();
+  const raw = `Before ${credential} after.`;
+  await accept({ type: "stream_event", event: { type: "message_start", message: { id: "msg" } } });
+  if (mode === "split") {
+    await accept(delta(`Before ${prefix}`));
+    expectText(["Before "]);
+    await accept(delta(suffix.slice(0, 3)));
+    expectText(["Before "]);
+    await accept(delta(`${suffix.slice(3)} after.`));
+  } else {
+    await accept(delta(raw));
+  }
+  await accept({ type: "stream_event", event: { type: "content_block_stop" } });
+  await accept({ type: "assistant", message: { id: "msg", content: [{ type: "text", text: raw }] } });
+  await accept({ type: "result", result: raw });
+  turn.finish();
+  expectText(mode === "split" ? ["Before ", "[REDACTED]", " after."] : ["Before [REDACTED] after."]);
+  expect(turn.reply()).toEqual({ text: "Before [REDACTED] after." });
+});
+
+test("redacts complete assistant text and thinking even without deltas", async () => {
+  const { accept, stream, history } = setup();
+  await accept({ type: "assistant", message: { content: [
+    { type: "thinking", thinking: `Saw ${credential}.` },
+    { type: "text", text: `Used ${credential}.` },
+  ] } });
+  expect(stream).toEqual([
+    { type: "thinking", data: "Saw [REDACTED]." }, { type: "text", data: "Used [REDACTED]." },
+  ]);
+  expect(history).toEqual([
+    { type: "assistant_thinking", text: "Saw [REDACTED]." }, { type: "assistant_text", text: "Used [REDACTED]." },
+  ]);
+});
+
+test("releases a buffered prefix as soon as the next delta rules out a credential", async () => {
+  const { accept, expectText } = setup();
+  await accept(delta(`Before ${prefix}`));
+  expectText(["Before "]);
+  await accept(delta(" is not a credential."));
+  expectText(["Before ", prefix, " is not a credential."]);
+});
+
+test("releases each unmatched fragment at its original position across nested deltas", async () => {
+  const { accept, expectText } = setup();
+  await accept(delta(`Before ${prefix}`));
+  await accept(delta(" (first)", "nested"));
+  await accept(delta("demo"));
+  await accept(delta(" (second)", "nested"));
+  expectText(["Before "]);
+  await accept(delta(" is not a credential."));
+  expectText(["Before ", prefix, " (first)", "demo", " (second)", " is not a credential."]);
+});
+
+test("keeps independent credential prefixes across nested frames, content kinds and adjacent text blocks", async () => {
+  const { accept, turn, stream, history } = setup();
+  await accept({ type: "stream_event", event: { type: "message_start", message: { id: "msg" } } });
+  await accept(delta(`Before ${prefix}`));
+  await accept(frame("message_start", "nested"));
+  await accept(delta(`Nested ${prefix}`, "nested"));
+  await accept({ type: "stream_event", event: {
+    type: "content_block_delta", delta: { type: "thinking_delta", thinking: `Thinking ${prefix}` },
+  } });
+  await accept({ type: "assistant", message: { id: "msg", content: [{ type: "text", text: `Before ${prefix}` }] } });
+  await accept(frame("content_block_stop"));
+  await accept(frame("content_block_start"));
+  expect(stream).toEqual([{ type: "text", data: "Before " }]);
+  expect(history).toEqual([{ type: "assistant_text", text: "Before " }]);
+  await accept(delta(`${suffix} after.`));
+  await accept(delta(`${suffix} done.`, "nested"));
+  await accept(frame("message_stop", "nested"));
+  await accept({ type: "stream_event", event: {
+    type: "content_block_delta", delta: { type: "thinking_delta", thinking: `${suffix}.` },
+  } });
+  await accept(frame("message_stop"));
+  turn.finish();
+  const expected = [
+    { type: "text", data: "Before " },
+    { type: "text", data: "[REDACTED]" },
+    { type: "text", data: "Nested " },
+    { type: "text", data: "[REDACTED]" },
+    { type: "thinking", data: "Thinking " },
+    { type: "thinking", data: "[REDACTED]" },
+    { type: "text", data: " after." },
+    { type: "text", data: " done." },
+    { type: "thinking", data: "." },
+  ];
+  expect(stream).toEqual(expected);
+  expect(history).toEqual(expected.map(({ type, data }) => ({ type: `assistant_${type}`, text: data })));
+});
+
+test.each(["message_stop", "result", "finish"])("releases an unmatched credential prefix unchanged at %s", async (end) => {
+  const { accept, turn, expectText } = setup();
+  await accept(delta("It works"));
+  await accept(delta(" (nested).", "nested"));
+  await accept(frame("message_stop", "nested"));
+  expectText(["It work"]);
+  if (end === "message_stop") await accept(frame("message_stop"));
+  if (end === "result") await accept({ type: "result" });
+  if (end === "finish") turn.finish();
+  expectText(["It work", "s", " (nested)."]);
+  turn.finish();
+  expectText(["It work", "s", " (nested)."]);
+});
+
+test.each([
+  ["sk-demo", "[REDACTED]"],
+  ["demo", "sk-[REDACTED]"],
+])("redacts the complete %s credential hidden in a longer pending prefix at message end", async (shorter, redacted) => {
+  const { accept, expectText } = setup({ ANTHROPIC_API_KEY: credential, SHORTER_API_KEY: shorter });
+  await accept(delta("Before sk-demo"));
+  expectText(["Before "]);
+  await accept(frame("message_stop"));
+  expectText(["Before ", redacted]);
+});
+
+test("keeps tool calls and results at their original positions relative to held text", async () => {
+  const { accept, stream, history, expectText } = setup();
+  await accept(delta(`Before ${prefix}`));
+  await accept({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool", name: "Read", input: {} }] } });
+  await accept(delta(" (nested).", "tool"));
+  await accept({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tool", content: "done" }] } });
+  expectText(["Before "]);
+  await accept(delta(`${suffix} after.`));
+  expect(stream).toEqual([
+    { type: "text", data: "Before " },
+    { type: "text", data: "[REDACTED]" },
+    { type: "tool_start", toolName: "Read" },
+    { type: "tool_call", id: "tool", name: "Read", arguments: {} },
+    { type: "text", data: " (nested)." },
+    { type: "tool_end", toolName: "Read", isError: false },
+    { type: "tool_result", id: "tool", name: "Read", content: "done", isError: false },
+    { type: "text", data: " after." },
+  ]);
+  expect(history).toEqual([
+    { type: "assistant_text", text: "Before " },
+    { type: "assistant_text", text: "[REDACTED]" },
+    { type: "tool_call", id: "tool", name: "Read", args: {} },
+    { type: "assistant_text", text: " (nested)." },
+    { type: "tool_result", id: "tool", name: "Read", content: "done", isError: false },
+    { type: "assistant_text", text: " after." },
+  ]);
+});
+
+test.each([false, true])("on abort drops possible credentials but retains queued safe output (extra frame: %s)", async (extraFrame) => {
+  const { abort, accept, turn, expectText } = setup();
+  await accept(delta(`Before ${prefix}`));
+  await accept(delta(`Nested ${prefix}`, "nested"));
+  await accept(delta(" (other).", "other"));
+  expectText(["Before "]);
+  abort.abort();
+  if (extraFrame) await accept(delta(suffix));
+  turn.finish();
+  expectText(["Before ", "Nested ", " (other)."]);
+});

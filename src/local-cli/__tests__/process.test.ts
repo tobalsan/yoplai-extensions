@@ -4,22 +4,23 @@ import { runCli } from "../process.js";
 afterEach(() => vi.unstubAllEnvs());
 
 test.each(["process.env", "binary.env"])("sets and deletes child environment entries from %s", async (source) => {
-  const base = { YOPLAI_TEST_OVERRIDE: "original", YOPLAI_TEST_CLEAR: "inherited", YOPLAI_TEST_KEEP: "preserved" };
-  const binary = { path: process.execPath, env: source === "binary.env" ? { ...base } : undefined };
+  const base = {
+    YOPLAI_TEST_OVERRIDE: "original", YOPLAI_TEST_CLEAR: "inherited", YOPLAI_TEST_KEEP: "preserved",
+    NODE_V8_COVERAGE: "unused-coverage-dir",
+  };
+  const binary = { path: "/bin/sh", env: source === "binary.env" ? { ...base } : undefined };
+  vi.stubEnv("NODE_V8_COVERAGE", base.NODE_V8_COVERAGE);
   if (!binary.env) for (const [key, value] of Object.entries(base)) vi.stubEnv(key, value);
-  const script = `console.log(JSON.stringify({
-    added: process.env.YOPLAI_TEST_ADD,
-    overridden: process.env.YOPLAI_TEST_OVERRIDE,
-    kept: process.env.YOPLAI_TEST_KEEP,
-    hasCleared: Object.hasOwn(process.env, "YOPLAI_TEST_CLEAR"),
-  }));`;
-  const result = await runCli(binary, ["-e", script], {
-    env: { YOPLAI_TEST_ADD: "added", YOPLAI_TEST_OVERRIDE: "replacement", YOPLAI_TEST_CLEAR: undefined },
+  // Use a shell so a failing regression test cannot generate V8 coverage artifacts.
+  const script = 'printf "%s\\n" "$YOPLAI_TEST_ADD" "$YOPLAI_TEST_OVERRIDE" "$YOPLAI_TEST_KEEP" "${YOPLAI_TEST_CLEAR+present}" "${NODE_V8_COVERAGE+present}"';
+  const result = await runCli(binary, ["-c", script], {
+    env: {
+      YOPLAI_TEST_ADD: "added", YOPLAI_TEST_OVERRIDE: "replacement", YOPLAI_TEST_CLEAR: undefined,
+      NODE_V8_COVERAGE: undefined,
+    },
   });
   expect(result.code).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual({
-    added: "added", overridden: "replacement", kept: "preserved", hasCleared: false,
-  });
+  expect(result.stdout).toBe("added\nreplacement\npreserved\n\n\n");
   expect(binary.env ?? process.env).toMatchObject(base);
 });
 

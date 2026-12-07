@@ -4,12 +4,14 @@ export class UserFacingError extends Error {
 
 const secretKey = /authorization|token|secret|password|credential|api[-_]?key|signature/i;
 
-export function redact(text: string, env?: NodeJS.ProcessEnv): string {
-  const credentials = [...Object.entries(process.env), ...Object.entries(env ?? {})]
-    .filter(([name, value]) => value && secretKey.test(name))
-    .flatMap(([, value]) => value ? [value] : [])
+export function environmentCredentials(env?: NodeJS.ProcessEnv): string[] {
+  return [...Object.entries(process.env), ...Object.entries(env ?? {})]
+    .flatMap(([name, value]) => value && secretKey.test(name) ? [value] : [])
     .sort((a, b) => b.length - a.length);
-  for (const credential of credentials) text = text.replaceAll(credential, "[REDACTED]");
+}
+
+export function redact(text: string, env?: NodeJS.ProcessEnv): string {
+  for (const credential of environmentCredentials(env)) text = text.replaceAll(credential, "[REDACTED]");
   return text
     .replace(/("[\w-]+"\s*:\s*)"((?:\\.|[^"\\])*)"/g, (field, key: string) =>
       secretKey.test(key) ? `${key}"[REDACTED]"` : field,

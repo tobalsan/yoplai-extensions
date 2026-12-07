@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createOpenCodeExtension } from "../index.js";
 
@@ -81,26 +82,24 @@ async function requests(): Promise<Array<{ method: string; params: unknown; id?:
   return (await readFile(join(dir, "requests.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
 }
 
-test("forwards the turn environment to OpenCode without overriding its prompt config", async () => {
-  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
-  const env = {
-    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
-    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
-    YOPLAI_CONVERSATION_REF: "conversation-1",
-  };
+test("passes report-back context to a nested OpenCode command but not model listing", async () => {
+  const reportBack = await reportBackFixture(dir);
   await fakeOpenCode(`
-if (method === "session/new") {
-  fs.writeFileSync("turn-env.json", JSON.stringify(Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => ${JSON.stringify([...Object.keys(env), "YOPLAI_TEST_INHERITED"])}.includes(key)),
-  )));
+if (method === "session/prompt") {
+  ${reportBack.invoke}
   const [promptFile] = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).instructions;
   fs.writeFileSync("prompt-copy.txt", fs.readFileSync(promptFile));
 }
+if (method === "session/new" && process.cwd() !== ${JSON.stringify(await realpath(dir))}) {
+  ${reportBack.recordProbe}
+}
 `);
   const { runtime, params } = await setup();
-  expect(await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined, OPENCODE_CONFIG_CONTENT: undefined } })).toEqual({ text: "Hello!" });
-  expect(JSON.parse(await readFile(join(dir, "turn-env.json"), "utf8"))).toStrictEqual(env);
+  expect(await runtime.run({ ...params, env: { ...reportBack.env, OPENCODE_CONFIG_CONTENT: undefined } })).toEqual({ text: "Hello!" });
+  await reportBack.expectNestedEnv();
   expect(await readFile(join(dir, "prompt-copy.txt"), "utf8")).toBe("System instructions");
+  expect(await runtime.listModels()).toEqual([{ id: "default", label: "CLI default" }]);
+  await reportBack.expectProbeEnv();
 });
 
 test("streams the answer and returns only the final message while saving the new session", async () => {

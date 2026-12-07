@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createClaudeCodeExtension } from "../index.js";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 
 let dir: string;
@@ -55,22 +56,24 @@ async function setup(config: { path?: string } = { path: binary }) {
   return { runtime, params, events, history, sessionMeta };
 }
 
-test("forwards the turn environment to Claude Code", async () => {
-  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
-  const env = {
-    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
-    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
-    YOPLAI_CONVERSATION_REF: "conversation-1",
-  };
+test("passes report-back context to a nested Claude command but not status", async () => {
+  const reportBack = await reportBackFixture(dir);
   await fakeClaude(`
-fs.writeFileSync("turn-env.json", JSON.stringify(Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => ${JSON.stringify([...Object.keys(env), "YOPLAI_TEST_INHERITED"])}.includes(key)),
-)));
-emit({ type: "result", result: "Done." });
+if (args[0] === "--version") {
+  ${reportBack.recordProbe}
+  console.log("2.1.336");
+} else if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+} else {
+  ${reportBack.invoke}
+  emit({ type: "result", result: "Done." });
+}
 `);
   const { runtime, params } = await setup();
-  expect(await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined } })).toEqual({ text: "Done." });
-  expect(JSON.parse(await readFile(join(dir, "turn-env.json"), "utf8"))).toStrictEqual(env);
+  expect(await runtime.run({ ...params, env: reportBack.env })).toEqual({ text: "Done." });
+  await reportBack.expectNestedEnv();
+  expect(await runtime.status()).toMatchObject({ version: "2.1.336", signedIn: true });
+  await reportBack.expectProbeEnv();
 });
 
 test("sends the original message on stdin, streams Claude's answer, and records the turn", async () => {
@@ -93,17 +96,15 @@ emit({ type: "result", result: "Hello!" });
     input: "  [Ada]\nSay hello.\n",
     cwd: await realpath(dir),
   });
-  expect(events).toEqual([
-    { type: "thinking", data: "Consider" },
-    { type: "text", data: "Hel" },
-    { type: "text", data: "lo!" },
-  ]);
+  expect(events[0]).toEqual({ type: "thinking", data: "Consider" });
+  const textDeltas = events.slice(1).map((event) => event.type === "text" ? event.data : undefined);
+  expect(textDeltas).not.toContain(undefined);
+  expect(textDeltas.join("")).toBe("Hello!");
   expect(history.map(({ timestamp, ...event }) => event)).toEqual([
     { type: "user", text: "  [Ada]\nSay hello.\n" },
     { type: "system_prompt", text: "System instructions" },
     { type: "assistant_thinking", text: "Consider" },
-    { type: "assistant_text", text: "Hel" },
-    { type: "assistant_text", text: "lo!" },
+    ...textDeltas.map((text) => ({ type: "assistant_text", text })),
     { type: "meta", provider: "claude-code", model: "claude-example", stopReason: "end_turn" },
     { type: "turn_end" },
   ]);

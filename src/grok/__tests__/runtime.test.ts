@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as binaryDiscovery from "../../local-cli/binary.js";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createGrokExtension } from "../index.js";
 
@@ -90,22 +91,20 @@ async function requests(): Promise<Array<{ method: string; params: unknown; id?:
   return (await readPackets("requests.jsonl")) as Awaited<ReturnType<typeof requests>>;
 }
 
-test("forwards the turn environment to Grok without overriding its updater setting", async () => {
-  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
-  const env = {
-    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
-    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
-    YOPLAI_CONVERSATION_REF: "conversation-1",
-  };
-  await fakeGrok("", `
-fs.writeFileSync("turn-env.json", JSON.stringify(Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => ${JSON.stringify([...Object.keys(env), "YOPLAI_TEST_INHERITED"])}.includes(key)),
-)));
+test("passes report-back context to a nested Grok command but not model listing", async () => {
+  const reportBack = await reportBackFixture(dir);
+  await fakeGrok(`
+if (method === "session/prompt") { ${reportBack.invoke} }
+if (method === "initialize" && process.cwd() !== ${JSON.stringify(await realpath(dir))}) {
+  ${reportBack.recordProbe}
+}
 `);
   const { runtime, params } = await setup();
-  expect(await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined, GROK_DISABLE_AUTOUPDATER: "0" } })).toEqual({ text: "Hello!" });
-  expect(JSON.parse(await readFile(join(dir, "turn-env.json"), "utf8"))).toStrictEqual(env);
+  expect(await runtime.run({ ...params, env: { ...reportBack.env, GROK_DISABLE_AUTOUPDATER: "0" } })).toEqual({ text: "Hello!" });
+  await reportBack.expectNestedEnv();
   expect(await readPackets("spawn.jsonl")).toMatchObject([{ disableUpdater: "1" }]);
+  expect(await runtime.listModels()).toContainEqual({ id: "grok-4.7", label: "Grok 4.7" });
+  await reportBack.expectProbeEnv();
 });
 
 test("launches a private Grok process, authenticates with the cached login and saves the ACP session", async () => {

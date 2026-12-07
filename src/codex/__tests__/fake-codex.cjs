@@ -4,10 +4,7 @@ const readline = require("node:readline");
 const { join } = require("node:path");
 const scenario = JSON.parse(fs.readFileSync(join(__dirname, "scenario.json"), "utf8"));
 const log = (entry) => fs.appendFileSync(join(__dirname, "calls.jsonl"), JSON.stringify(entry) + "\n");
-const env = scenario.envKeys && Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => scenario.envKeys.includes(key)),
-);
-log({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), hasToken: !!process.env.YOPLAI_MCP_TOKEN, env });
+log({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), hasToken: !!process.env.YOPLAI_MCP_TOKEN });
 const send = (packet) => console.log(JSON.stringify(packet));
 const notify = (method, params) => send({ method, params });
 const result = (id, value) => send({ id, result: value });
@@ -49,6 +46,9 @@ lines.on("line", (line) => {
       result(id, {});
       break;
     case "model/list":
+      if (scenario.envKeys) log({ method: "probe-env", env: Object.fromEntries(
+        scenario.envKeys.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]),
+      ) });
       if (scenario.models === "hangs") break;
       if (scenario.models === "failed") {
         send({ id, error: { code: -32603, message: "Model list unavailable" } });
@@ -75,6 +75,9 @@ lines.on("line", (line) => {
       result(id, { thread: { id: "thread-fixture" }, model: "invented-model" });
       break;
     case "turn/start":
+      if (scenario.reportBack) {
+        require("node:child_process").execFileSync(scenario.reportBack.path, scenario.reportBack.args);
+      }
       if (scenario.childIgnoresTerm) {
         const { spawn } = require("node:child_process");
         const child = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: "ignore" });

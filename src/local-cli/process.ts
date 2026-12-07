@@ -15,15 +15,6 @@ type CliOptions = {
   captureLimit?: number;
 };
 
-function mergeEnv(base: NodeJS.ProcessEnv, overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const merged = { ...base };
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) delete merged[key];
-    else merged[key] = value;
-  }
-  return merged;
-}
-
 async function* stdoutLines(stdout: Readable) {
   let pending = "";
   stdout.setEncoding("utf8");
@@ -46,7 +37,8 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
   try {
     child = spawn(binary.path, args, {
       cwd: options.cwd,
-      env: options.env ? mergeEnv(binary.env ?? process.env, options.env) : binary.env,
+      // Retain own undefined entries: spawn otherwise forwards the parent's NODE_V8_COVERAGE.
+      env: options.env ? { ...(binary.env ?? process.env), ...options.env } : binary.env,
       detached: true,
       stdio: "pipe",
     });
