@@ -1,4 +1,5 @@
-import type { HistoryEvent, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { HistoryEvent, ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
+import { modelUsage } from "../local-cli/usage.js";
 
 type AgentMessage = { type: "agentMessage"; id: string; text: string; phase?: string | null };
 type TextBlock = { type: string; text?: string };
@@ -16,6 +17,7 @@ type Notification = {
   delta?: string;
   summaryIndex?: number;
   item?: AgentMessage | ToolItem;
+  tokenUsage?: { last?: Record<string, unknown> | null } | null;
 };
 type HistoryData<T = HistoryEvent> = T extends HistoryEvent ? Omit<T, "timestamp"> : never;
 
@@ -58,6 +60,7 @@ export class CodexEvents {
   private streamed = new Map<string, string>();
   private latest?: AgentMessage;
   private final?: AgentMessage;
+  private lastUsage?: ModelUsage;
   private readonly summaries = new Map<string, number>();
 
   constructor(private readonly params: RuntimeRunParams) {}
@@ -67,7 +70,18 @@ export class CodexEvents {
   }
 
   accept(method: string, data: unknown) {
-    const { itemId, delta, item, summaryIndex } = (data ?? {}) as Notification;
+    const { itemId, delta, item, summaryIndex, tokenUsage } = (data ?? {}) as Notification;
+    if (method === "thread/tokenUsage/updated") {
+      // `last` is the latest model call; `total` is cumulative. Codex's inputTokens includes the cached tokens.
+      const last = tokenUsage?.last;
+      const input = last?.inputTokens;
+      const cached = typeof last?.cachedInputTokens === "number" && last.cachedInputTokens >= 0 ? last.cachedInputTokens : 0;
+      const usage = typeof input === "number" && input >= 0 ? modelUsage({
+        input: Math.max(input - cached, 0), output: last?.outputTokens, cacheRead: cached, cacheWrite: last?.cacheWriteInputTokens,
+      }) : undefined;
+      if (usage) this.lastUsage = usage;
+      return;
+    }
     if (method === "item/agentMessage/delta" && itemId && delta) {
       this.text(itemId, delta);
     }
@@ -90,6 +104,8 @@ export class CodexEvents {
       else this.toolResult(item.id, tool.name, tool.content, tool.isError);
     }
   }
+
+  usage() { return this.lastUsage; }
 
   reply() {
     return { text: (this.final ?? this.latest)?.text ?? this.streamed.get(this.lastStreamed ?? "") ?? "" };

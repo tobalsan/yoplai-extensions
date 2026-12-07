@@ -101,12 +101,12 @@ test("streams the recorded Pi turn and saves the last assistant reply", async ()
     { type: "system_prompt", text: "System instructions" },
     { type: "assistant_thinking", text: "I should check the sample." },
     { type: "assistant_text", text: "Checking the sample." },
-    { type: "meta", provider: "fixture", model: "fixture-v1", stopReason: "toolUse" },
+    { type: "meta", provider: "fixture", model: "fixture-v1", stopReason: "toolUse", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, total: 0 } } },
     { type: "tool_call", ...call, args },
     { type: "tool_result", ...result },
     { type: "assistant_thinking", text: "I should check the sample." },
     { type: "assistant_text", text: "A blue tulip." },
-    { type: "meta", provider: "fixture", model: "fixture-v1", stopReason: "stop" },
+    { type: "meta", provider: "fixture", model: "fixture-v1", stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, total: 0 } } },
     { type: "turn_end" },
   ]);
 });
@@ -380,4 +380,51 @@ reply(model + ":" + thinking);
   params.thinkLevel = "off";
   expect(runtime.resolveDisplayModel(params.agent)).toEqual({ provider: "fixture", model: "fixture-v1" });
   expect(await runtime.run(params)).toEqual({ text: "other-model:off" });
+});
+
+const metaUsages = (history: HistoryEvent[]) => history.flatMap((event) => event.type === "meta" ? [event.usage] : []);
+
+test("forwards each call's usage, with cost trimmed to input/output/total", async () => {
+  await fakePi(`
+const usage = (input, cacheRead, extra = {}) => ({
+  input, output: 7, cacheRead, cacheWrite: 3, totalTokens: input + 7 + cacheRead + 3, ...extra,
+});
+const end = (stopReason, usage) => emit({ type: "message_end", message: {
+  role: "assistant", provider: "fixture", model: "fixture-v1", stopReason, content: [{ type: "text", text: "Hi" }], usage,
+} });
+end("toolUse", usage(100, 400));
+end("stop", usage(150, 500, { cost: { input: 0.25, output: 0.5, cacheRead: 0.125, cacheWrite: 0.0625, total: 0.9375 } }));
+`);
+  const { runtime, params, history } = await setup();
+  await runtime.run(params);
+  expect(metaUsages(history)).toEqual([
+    { input: 100, output: 7, cacheRead: 400, cacheWrite: 3, totalTokens: 510 },
+    { input: 150, output: 7, cacheRead: 500, cacheWrite: 3, totalTokens: 660, cost: { input: 0.25, output: 0.5, total: 0.9375 } },
+  ]);
+});
+
+test.each([
+  ["missing", "undefined"],
+  ["malformed", JSON.stringify({ input: "many", output: 1 })],
+])("omits usage on a call with %s usage, keeps its text, and the earlier call's usage stays", async (_name, usage) => {
+  await fakePi(`
+emit({ type: "message_end", message: { role: "assistant", provider: "fixture", model: "fixture-v1", stopReason: "toolUse",
+  content: [{ type: "text", text: "First" }], usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 6 } } });
+emit({ type: "message_end", message: { role: "assistant", provider: "fixture", model: "fixture-v1", stopReason: "stop",
+  content: [{ type: "text", text: "Second" }], usage: ${usage} } });
+`);
+  const { runtime, params, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Second" });
+  expect(metaUsages(history)).toEqual([{ input: 5, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 6 }, undefined]);
+  expect(history).toContainEqual(expect.objectContaining({ type: "assistant_text", text: "Second" }));
+});
+
+test("omits usage when the call ended in an error", async () => {
+  await fakePi(`
+emit({ type: "message_end", message: { role: "assistant", provider: "fixture", model: "fixture-v1", stopReason: "error",
+  errorMessage: "boom", content: [], usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 6 } } });
+`);
+  const { runtime, params, history } = await setup();
+  await runtime.run(params).catch(() => undefined);
+  expect(metaUsages(history)).toEqual([undefined]);
 });

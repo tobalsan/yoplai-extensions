@@ -488,3 +488,37 @@ test("streams thinking beside the reply and reports a failed tool once", async (
     { type: "assistant_text", text: "NO_REPLY" },
   ]);
 });
+
+const usageUpdate = (used: number) => `update({ sessionUpdate: "usage_update", used: ${used}, size: 200000 });`;
+
+test("reports the last usage_update as context size, not the summed prompt usage", async () => {
+  await fakeOpenCode(`
+    if (method === "session/prompt") {
+      ${usageUpdate(0)}
+      ${usageUpdate(4321)}
+      ${usageUpdate(5678)}
+      reply({ stopReason: "end_turn", usage: { inputTokens: 13000, outputTokens: 70, cachedReadTokens: 14000, totalTokens: 27070 } });
+      return;
+    }
+  `);
+  const { runtime, params, history } = await setup();
+  await runtime.run(params);
+  expect(history.find(({ type }) => type === "meta")).toMatchObject({
+    type: "meta", provider: "opencode",
+    usage: { input: 5678, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 5678 },
+  });
+});
+
+test("omits usage when only an empty usage_update arrives", async () => {
+  await fakeOpenCode(`
+    if (method === "session/prompt") {
+      ${usageUpdate(0)}
+      reply({ stopReason: "end_turn", usage: { inputTokens: 13000, outputTokens: 70 } });
+      return;
+    }
+  `);
+  const { runtime, params, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "" });
+  expect(history.find(({ type }) => type === "meta")).toMatchObject({ type: "meta" });
+  expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+});

@@ -1,11 +1,17 @@
 import { z } from "zod";
-import type { HistoryEvent, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { HistoryEvent, ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
 
 const content = z.object({
   type: z.string(),
   text: z.string().optional(),
   thinking: z.string().optional(),
 });
+const num = z.number().finite().nonnegative();
+// Same shape as Pi's own usage. A bad shape must not drop the whole message_end.
+const usage = z.object({
+  input: num, output: num, cacheRead: num, cacheWrite: num, totalTokens: num,
+  cost: z.object({ input: num, output: num, total: num }).optional().catch(undefined),
+}).optional().catch(undefined);
 const toolIdentity = { toolCallId: z.string(), toolName: z.string() };
 const output = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message_start"), message: z.object({ role: z.literal("assistant") }) }),
@@ -26,6 +32,7 @@ const output = z.discriminatedUnion("type", [
       model: z.string(),
       stopReason: z.string(),
       errorMessage: z.string().optional(),
+      usage,
     }),
   }),
   z.object({ type: z.literal("tool_execution_start"), ...toolIdentity, args: z.unknown() }),
@@ -87,7 +94,7 @@ export class PiTurn {
         break;
       }
       case "message_end": {
-        const { content, provider, model, stopReason, errorMessage } = event.message;
+        const { content, provider, model, stopReason, errorMessage, usage } = event.message;
         this.failure = stopReason === "error" ? { message: errorMessage } : undefined;
         this.lastText = content.flatMap((block) => block.type === "text" ? block.text ?? [] : []).join("");
         this.partialText = undefined;
@@ -97,7 +104,9 @@ export class PiTurn {
           if (block.type === "thinking" && block.thinking) this.emit("thinking", block.thinking);
         }
         this.streamed.clear();
-        this.history({ type: "meta", provider, model, stopReason });
+        // One meta per model call: the gateway keeps the last usage, as for native Pi.
+        const callUsage: ModelUsage | undefined = stopReason === "error" ? undefined : usage;
+        this.history({ type: "meta", provider, model, stopReason, usage: callUsage });
         break;
       }
       case "tool_execution_start": {

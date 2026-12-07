@@ -6,7 +6,8 @@ import { AcpError, AcpExited, probe, redactDiagnostic, respondToPermission, star
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent } from "../local-cli/runtime.js";
+import type { AgentRuntime, ModelUsage, RuntimeAgent } from "../local-cli/runtime.js";
+import { modelUsage } from "../local-cli/usage.js";
 import { defineToolExtension } from "../tool-extension.js";
 import { GrokTurn } from "./events.js";
 
@@ -18,7 +19,12 @@ const hasApiKey = (key: string | undefined) => Boolean(key?.trim());
 const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const newSessionSchema = z.object({ sessionId: z.string().min(1) });
-const promptSchema = z.object({ stopReason: z.string() });
+// The top-level fields are the last model call; `_meta.usage` is a turn-wide sum and is not read.
+const tokens = z.number().optional().catch(undefined);
+const promptSchema = z.object({
+  stopReason: z.string(),
+  _meta: z.object({ inputTokens: tokens, outputTokens: tokens, cachedReadTokens: tokens }).optional().catch(undefined),
+});
 const missingSession = z.object({ code: z.literal("FS_NOT_FOUND") });
 const authMethodsSchema = z.object({ authMethods: z.array(z.object({ id: z.string() })) });
 // Grok puts the cause of a generic JSON-RPC error in data: { message } or a plain string.
@@ -198,6 +204,7 @@ export function createGrokExtension() {
       });
       let modelUsed: string | undefined;
       let stopReason: string | undefined;
+      let usage: ModelUsage | undefined;
       let openingSession = false;
       let diagnostics: Awaited<ReturnType<typeof acp.close>>;
       let failure: { error: unknown } | undefined;
@@ -257,9 +264,16 @@ export function createGrokExtension() {
         }
         abortSignal.throwIfAborted();
         promptSessionId = sessionId;
-        ({ stopReason } = promptSchema.parse(await acp.request("session/prompt", {
+        const prompted = promptSchema.parse(await acp.request("session/prompt", {
           sessionId, prompt: [{ type: "text", text: input }],
-        })));
+        }));
+        stopReason = prompted.stopReason;
+        const last = prompted._meta;
+        // Grok's inputTokens includes the cached tokens.
+        const cached = Math.max(last?.cachedReadTokens ?? 0, 0);
+        if (typeof last?.inputTokens === "number" && last.inputTokens >= 0) {
+          usage = modelUsage({ input: Math.max(last.inputTokens - cached, 0), output: last.outputTokens, cacheRead: cached });
+        }
       } catch (error) {
         failure = { error };
       } finally {
@@ -267,7 +281,7 @@ export function createGrokExtension() {
         clearTimeout(cancelDeadline);
         diagnostics = await acp.close();
         if (abortSignal.aborted) stopReason ??= "cancelled";
-        turn.history({ type: "meta", provider: id, model: modelUsed, stopReason });
+        turn.history({ type: "meta", provider: id, model: modelUsed, stopReason, usage });
         turn.history({ type: "turn_end" });
       }
       if (abortSignal.aborted || stopReason === "cancelled") return { ...turn.reply(), aborted: true };

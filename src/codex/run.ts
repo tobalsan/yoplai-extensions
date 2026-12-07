@@ -153,7 +153,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
     abortSignal.removeEventListener("abort", stop);
     clearTimeout(interruptDeadline);
     diagnostics = await server.close();
-    events.history({ type: "meta", provider: id, model: modelUsed, stopReason });
+    events.history({ type: "meta", provider: id, model: modelUsed, stopReason, usage: events.usage() });
     events.history({ type: "turn_end" });
   }
   if (failed || (!aborted && stopReason === "failed")) {
