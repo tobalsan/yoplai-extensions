@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createPiCliExtension } from "../index.js";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 
 let dir: string;
@@ -57,6 +58,24 @@ async function setup(config: { path?: string } = { path: binary }) {
   };
   return { runtime, params, events, history, sessionMeta };
 }
+
+test("passes report-back context to a nested Pi command but not status", async () => {
+  const reportBack = await reportBackFixture(dir);
+  await fakePi(`
+if (args[0] === "--version") {
+  ${reportBack.recordProbe}
+  console.log("1.8.0");
+} else {
+  ${reportBack.invoke}
+  reply("Done.");
+}
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: reportBack.env })).toEqual({ text: "Done." });
+  await reportBack.expectNestedEnv();
+  expect(await runtime.status()).toMatchObject({ version: "1.8.0" });
+  await reportBack.expectProbeEnv();
+});
 
 test("streams the recorded Pi turn and saves the last assistant reply", async () => {
   // Native Pi 1.8.0, using a local model endpoint and an invented prompt.

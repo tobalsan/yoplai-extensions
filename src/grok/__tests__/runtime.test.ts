@@ -1,7 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import * as binaryDiscovery from "../../local-cli/binary.js";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createGrokExtension } from "../index.js";
 
@@ -88,6 +90,22 @@ async function readPackets(file: string): Promise<unknown[]> {
 async function requests(): Promise<Array<{ method: string; params: unknown; id?: unknown; result?: unknown }>> {
   return (await readPackets("requests.jsonl")) as Awaited<ReturnType<typeof requests>>;
 }
+
+test("passes report-back context to a nested Grok command but not model listing", async () => {
+  const reportBack = await reportBackFixture(dir);
+  await fakeGrok(`
+if (method === "session/prompt") { ${reportBack.invoke} }
+if (method === "initialize" && process.cwd() !== ${JSON.stringify(await realpath(dir))}) {
+  ${reportBack.recordProbe}
+}
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: { ...reportBack.env, GROK_DISABLE_AUTOUPDATER: "0" } })).toEqual({ text: "Hello!" });
+  await reportBack.expectNestedEnv();
+  expect(await readPackets("spawn.jsonl")).toMatchObject([{ disableUpdater: "1" }]);
+  expect(await runtime.listModels()).toContainEqual({ id: "grok-4.7", label: "Grok 4.7" });
+  await reportBack.expectProbeEnv();
+});
 
 test("launches a private Grok process, authenticates with the cached login and saves the ACP session", async () => {
   await fakeGrok();
@@ -239,6 +257,26 @@ test("uses a nonblank API key and makes authentication failures actionable", asy
     { methodId: "xai.api_key" },
     { methodId: "cached_token" },
   ]);
+});
+
+test.each([
+  { scenario: "the turn supplies the key", parentKey: undefined, env: { XAI_API_KEY: "example-turn-key" }, methodId: "xai.api_key" },
+  { scenario: "the turn clears the key", parentKey: "example-parent-key", env: { XAI_API_KEY: undefined }, methodId: "cached_token" },
+  { scenario: "the binary supplies the key", parentKey: undefined, binaryKey: "example-binary-key", env: {}, methodId: "xai.api_key" },
+])("authenticates against the child environment when $scenario", async ({ parentKey, binaryKey, env, methodId }) => {
+  vi.stubEnv("XAI_API_KEY", parentKey);
+  if (binaryKey) {
+    vi.spyOn(binaryDiscovery, "findBinary").mockResolvedValue({ path: binary, env: { ...process.env, XAI_API_KEY: binaryKey } });
+  }
+  await fakeGrok(`
+    if (method === "authenticate") {
+      const expected = process.env.XAI_API_KEY ? "xai.api_key" : "cached_token";
+      if (params.methodId !== expected) { fail(-32603, "Expected " + expected); return; }
+    }
+  `);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env })).toEqual({ text: "Hello!" });
+  expect((await requests()).find(({ method }) => method === "authenticate")?.params).toEqual({ methodId });
 });
 
 test("prefers a saved grok login over XAI_API_KEY", async () => {

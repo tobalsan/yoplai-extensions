@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Enable `yoplai subagents start --report-back` in Durable Main and private threads on all six local CLI runtimes when the gateway provides conversation context. Turns outside those threads can clear inherited context.
 - Show the signed-out message when Grok rejects an expired login with 401, not "Grok failed: Internal error" (ALG-931).
 
 ### Added

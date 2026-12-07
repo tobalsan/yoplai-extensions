@@ -60,7 +60,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
   let interrupted = false;
   let interruptDeadline: NodeJS.Timeout | undefined;
   const server = startAppServer(binary, {
-    cwd, mcp,
+    cwd, mcp, env: params.env,
     onNotification(method, data) {
       const notification = (data ?? {}) as TurnNotification;
       if (!threadId || outcome || (notification.threadId && notification.threadId !== threadId)
@@ -165,7 +165,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
       || (error && !(error instanceof AppServerExited) ? (error instanceof Error ? error.message : String(error)) : "")
       || stderr || diagnostics.errorCode || (stopReason === "failed" ? "turn failed" : "app-server exited before the turn completed");
     if (isUnauthorized({ message: detail })) throw signedOutError();
-    throw new UserFacingError(`Codex failed: ${redact(mcp?.token ? detail.replaceAll(mcp.token, "[REDACTED]") : detail)}`);
+    throw new UserFacingError(`Codex failed: ${redact(mcp?.token ? detail.replaceAll(mcp.token, "[REDACTED]") : detail, params.env)}`);
   }
   return aborted ? { ...events.reply(), aborted: true } : events.reply();
 }

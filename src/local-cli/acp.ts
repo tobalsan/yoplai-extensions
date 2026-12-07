@@ -120,16 +120,16 @@ export function choices(response: unknown, id: string) {
   return (configOption(response, id)?.options ?? []).flatMap((option) => choiceSchema.safeParse(option).data ?? []);
 }
 
-export function redactDiagnostic(text: string, token?: string) {
-  return redact(token ? text.replaceAll(token, "[REDACTED]") : text);
+export function redactDiagnostic(text: string, token?: string, env?: NodeJS.ProcessEnv) {
+  return redact(token ? text.replaceAll(token, "[REDACTED]") : text, env);
 }
 
-export function respondToPermission(displayName: string, params: unknown, token?: string) {
+export function respondToPermission(displayName: string, params: unknown, token?: string, env?: NodeJS.ProcessEnv) {
   const permission = permissionSchema.safeParse(params).data;
   const option = permission?.options.find(({ kind }) => kind === "allow_once")
     ?? permission?.options.find(({ kind }) => kind === "allow_always");
   const title = permission?.toolCall.title ?? "tool";
-  const details = redactDiagnostic(`${title} (${option?.optionId ?? "cancelled"})`, token).replace(/\s+/g, " ");
+  const details = redactDiagnostic(`${title} (${option?.optionId ?? "cancelled"})`, token, env).replace(/\s+/g, " ");
   console.info(`${displayName} permission: ${details}`);
   return { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
 }

@@ -77,6 +77,7 @@ export type RuntimeRunParams = {
   model?: Model;
   thinkLevel?: string;
   context?: unknown;
+  env?: Record<string, string | undefined>;
   abortSignal: AbortSignal;
   host: RuntimeHost;
   onEvent(event: StreamEvent): void;

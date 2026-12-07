@@ -14,7 +14,7 @@ const id = "grok";
 const displayName = "Grok";
 const loginCommand = "grok login";
 const signedOut = `Grok is not signed in: run \`${loginCommand}\` on this machine, or set XAI_API_KEY`;
-const hasApiKey = () => Boolean(process.env.XAI_API_KEY?.trim());
+const hasApiKey = (key: string | undefined) => Boolean(key?.trim());
 const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const newSessionSchema = z.object({ sessionId: z.string().min(1) });
@@ -58,10 +58,10 @@ type ExtensionConfig = { extensions?: Record<string, unknown> };
 // Grok advertises cached_token only for a usable `grok login`; it omits it when the saved
 // login is missing or expired and cannot refresh. Like the CLI, a usable login wins over
 // XAI_API_KEY: the key route fails at prompt time when both exist.
-async function authenticate(acp: ReturnType<typeof startAcp>, initialized: unknown) {
+async function authenticate(acp: ReturnType<typeof startAcp>, initialized: unknown, apiKey: string | undefined) {
   const methods = authMethodsSchema.safeParse(initialized).data?.authMethods;
   const cachedLogin = methods?.some(({ id }) => id === "cached_token") === true;
-  if (hasApiKey() && !cachedLogin) return acp.request("authenticate", { methodId: "xai.api_key" });
+  if (hasApiKey(apiKey) && !cachedLogin) return acp.request("authenticate", { methodId: "xai.api_key" });
   let deadline: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
@@ -122,7 +122,7 @@ export function createGrokExtension() {
         });
         // A turn falls back to the key whenever no usable login is advertised, so a key means signed in.
         // `grok models` cannot check the login here: it reports the key route whenever the key is set.
-        if (hasApiKey()) {
+        if (hasApiKey(process.env.XAI_API_KEY)) {
           signedIn = true;
           await getVersion;
           return;
@@ -170,7 +170,7 @@ export function createGrokExtension() {
       if (abortSignal.aborted) return { text: "", aborted: true };
       if (!binary) {
         const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.grok.path ${redact(configured)}` : "extensions.grok.path";
+          : typeof configured === "string" ? `extensions.grok.path ${redact(configured, params.env)}` : "extensions.grok.path";
         throw new UserFacingError(`Grok is not installed (looked in: ${lookedIn})`);
       }
       const { text, renderedContext } = await params.host.systemPrompt();
@@ -186,12 +186,15 @@ export function createGrokExtension() {
       turn.history({ type: "user", text: params.message, attachments: params.attachments });
       turn.history({ type: "system_prompt", text });
       if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
+      const env: NodeJS.ProcessEnv = { ...params.env, ...processOptions.env };
+      const apiKey = Object.hasOwn(env, "XAI_API_KEY") ? env.XAI_API_KEY : (binary.env ?? process.env).XAI_API_KEY;
       const acp = startAcp(binary, {
         ...processOptions,
         cwd,
+        env,
         bearerToken: mcp?.token,
         onNotification: (method, data) => turn.accept(method, data),
-        onRequest: (method, data) => method === "session/request_permission" ? respondToPermission(displayName, data, mcp?.token) : undefined,
+        onRequest: (method, data) => method === "session/request_permission" ? respondToPermission(displayName, data, mcp?.token, params.env) : undefined,
       });
       let modelUsed: string | undefined;
       let stopReason: string | undefined;
@@ -216,7 +219,7 @@ export function createGrokExtension() {
         abortSignal.throwIfAborted();
         modelUsed = models?.currentModelId ?? "default";
         openingSession = true;
-        await authenticate(acp, initialized);
+        await authenticate(acp, initialized, apiKey);
         abortSignal.throwIfAborted();
         const sessionParams = { cwd, _meta: { rules: text }, mcpServers: mcp ? [{
           type: "http", name: "yoplai", url: mcp.url,
@@ -284,7 +287,7 @@ export function createGrokExtension() {
         const generic = error instanceof AcpError && message === error.message && /^internal error$/i.test(message);
         const details = (generic ? stderr : message) || message || stderr || diagnostics.errorCode
           || (diagnostics.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
-        throw new UserFacingError(`Grok failed: ${redactDiagnostic(details, mcp?.token)}`);
+        throw new UserFacingError(`Grok failed: ${redactDiagnostic(details, mcp?.token, params.env)}`);
       }
       return turn.reply();
     },

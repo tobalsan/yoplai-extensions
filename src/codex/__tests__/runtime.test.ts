@@ -2,11 +2,13 @@ import { copyFile, chmod, mkdtemp, readFile, realpath, rm, writeFile } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createCodexExtension } from "../index.js";
 
 const directories: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -17,7 +19,8 @@ async function setup(scenario: Record<string, unknown> = {}) {
   await copyFile(new URL("./fake-codex.cjs", import.meta.url), path);
   await chmod(path, 0o700);
   await writeFile(join(workspaceDir, "scenario.json"), JSON.stringify(scenario));
-  const runtime = createCodexExtension().getRuntimes()[0];
+  const extension = createCodexExtension();
+  const runtime = extension.getRuntimes()[0];
   const abort = new AbortController();
   const meta = new Map<string, unknown>();
   const stream: StreamEvent[] = [];
@@ -38,8 +41,29 @@ async function setup(scenario: Record<string, unknown> = {}) {
     onEvent(event) { stream.push(event); },
     onHistoryEvent(event) { history.push(event); },
   };
-  return { runtime, params, stream, history, abort, meta, path };
+  return { extension, runtime, params, stream, history, abort, meta, path };
 }
+
+test("passes report-back context to a nested Codex command but not model listing", async () => {
+  const { extension, runtime, params, path } = await setup();
+  const reportBack = await reportBackFixture(params.workspaceDir);
+  await writeFile(join(params.workspaceDir, "scenario.json"), JSON.stringify({
+    reportBack: reportBack.command, envKeys: reportBack.envKeys,
+  }));
+  await extension.start({ getConfig: () => ({ extensions: { codex: { path } } }) });
+  params.host.mcp = async () => ({
+    url: "http://127.0.0.1:29999/mcp",
+    token: "synthetic-token",
+    resolveTool: () => undefined,
+  });
+  await runtime.run({ ...params, env: { ...reportBack.env, YOPLAI_MCP_TOKEN: undefined } });
+  await reportBack.expectNestedEnv();
+  const [processInfo] = await calls(params.workspaceDir);
+  expect(processInfo.hasToken).toBe(true);
+  expect(await runtime.listModels()).toContainEqual({ id: "invented-one", label: "Invented One" });
+  const probes = (await calls(params.workspaceDir)).filter(({ method }) => method === "probe-env");
+  expect(probes.map(({ env }) => env)).toStrictEqual([reportBack.probeEnv, reportBack.probeEnv]);
+});
 
 test("replays the recorded Codex turn and returns only its final answer", async () => {
   const lines = await readFile(new URL("./fixtures/codex-0.174.0.jsonl", import.meta.url), "utf8");

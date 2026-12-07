@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createAntigravityExtension } from "../index.js";
 
@@ -19,12 +20,13 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function fakeAgy(script = "") {
+async function fakeAgy(script = "", startup = "") {
   await writeFile(binary, `#!/usr/bin/env node
 const fs = require("node:fs");
 const emit = (packet) => console.log(JSON.stringify({ jsonrpc: "2.0", ...packet }));
 const update = (update) => emit({ method: "session/update", params: { sessionId: "session-1", update } });
 const chunk = (sessionUpdate, text) => update({ sessionUpdate, content: { type: "text", text } });
+${startup}
 if (process.argv[2] === "--version") { console.log("1.5.25"); process.exit(); }
 if (process.argv[2] !== "acp") process.exit(9);
 const log = (packet) => fs.appendFileSync(${JSON.stringify(join(dir, "requests.jsonl"))}, JSON.stringify(packet) + "\\n");
@@ -98,6 +100,22 @@ async function setup(config: { path?: string } = { path: binary }) {
 async function requests(): Promise<Array<{ method: string; args?: string[]; params?: unknown; id?: unknown; result?: unknown }>> {
   return (await readFile(join(dir, "requests.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
 }
+
+test("passes report-back context to a nested Antigravity command but not quota", async () => {
+  const reportBack = await reportBackFixture(dir);
+  await fakeAgy(`if (method === "session/prompt") { ${reportBack.invoke} }`, `
+if (process.argv[2] === "-p" && process.argv[3] === "/usage") {
+  ${reportBack.recordProbe}
+  console.log(${JSON.stringify(usageReport())});
+  process.exit();
+}
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: reportBack.env })).toEqual({ text: "Hello!" });
+  await reportBack.expectNestedEnv();
+  expect(await runtime.quota?.()).toEqual({ groups: [geminiGroup] });
+  await reportBack.expectProbeEnv();
+});
 
 test("streams thoughts and text, returns the answer and saves the ACP session", async () => {
   await fakeAgy();

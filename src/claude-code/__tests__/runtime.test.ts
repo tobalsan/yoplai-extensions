@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createClaudeCodeExtension } from "../index.js";
+import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 
 let dir: string;
@@ -55,6 +56,26 @@ async function setup(config: { path?: string } = { path: binary }) {
   return { runtime, params, events, history, sessionMeta };
 }
 
+test("passes report-back context to a nested Claude command but not status", async () => {
+  const reportBack = await reportBackFixture(dir);
+  await fakeClaude(`
+if (args[0] === "--version") {
+  ${reportBack.recordProbe}
+  console.log("2.1.336");
+} else if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+} else {
+  ${reportBack.invoke}
+  emit({ type: "result", result: "Done." });
+}
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: reportBack.env })).toEqual({ text: "Done." });
+  await reportBack.expectNestedEnv();
+  expect(await runtime.status()).toMatchObject({ version: "2.1.336", signedIn: true });
+  await reportBack.expectProbeEnv();
+});
+
 test("sends the original message on stdin, streams Claude's answer, and records the turn", async () => {
   await fakeClaude(`
 fs.writeFileSync("invocation.json", JSON.stringify({ args, input, cwd: process.cwd() }));
@@ -75,17 +96,15 @@ emit({ type: "result", result: "Hello!" });
     input: "  [Ada]\nSay hello.\n",
     cwd: await realpath(dir),
   });
-  expect(events).toEqual([
-    { type: "thinking", data: "Consider" },
-    { type: "text", data: "Hel" },
-    { type: "text", data: "lo!" },
-  ]);
+  expect(events[0]).toEqual({ type: "thinking", data: "Consider" });
+  const textDeltas = events.slice(1).map((event) => event.type === "text" ? event.data : undefined);
+  expect(textDeltas).not.toContain(undefined);
+  expect(textDeltas.join("")).toBe("Hello!");
   expect(history.map(({ timestamp, ...event }) => event)).toEqual([
     { type: "user", text: "  [Ada]\nSay hello.\n" },
     { type: "system_prompt", text: "System instructions" },
     { type: "assistant_thinking", text: "Consider" },
-    { type: "assistant_text", text: "Hel" },
-    { type: "assistant_text", text: "lo!" },
+    ...textDeltas.map((text) => ({ type: "assistant_text", text })),
     { type: "meta", provider: "claude-code", model: "claude-example", stopReason: "end_turn" },
     { type: "turn_end" },
   ]);
@@ -195,8 +214,8 @@ emit({ type: "result", result: priorId ? "Resumed " + priorId : "Started fresh" 
   expect(fresh.sessionMeta.get("cliSession")).toEqual({ runtime: "claude-code", id: "session-garden" });
 });
 
-test("shows the last five stderr lines from a failed run with credentials redacted", async () => {
-  vi.stubEnv("ANTHROPIC_API_KEY", "fake-environment-credential");
+test("shows the last five stderr lines with inherited and turn-only credentials redacted", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "fake-inherited-credential");
   await fakeClaude(`
 console.error("x".repeat(8192));
 console.error("Hide this sixth line");
@@ -204,18 +223,18 @@ console.error("Unable to start");
 console.error("api_key=fake-api-key");
 console.error("Authorization: Bearer fake-header-token");
 console.error("Request used Bearer fake-bearer-token");
-console.error("Credential was " + process.env.ANTHROPIC_API_KEY);
+console.error("Credentials were fake-inherited-credential and " + process.env.ANTHROPIC_API_KEY);
 process.exitCode = 1;
 `);
   const { runtime, params, events } = await setup();
-  await expect(runtime.run(params)).rejects.toMatchObject({
+  await expect(runtime.run({ ...params, env: { ANTHROPIC_API_KEY: "fake-turn-credential" } })).rejects.toMatchObject({
     userFacing: true,
     message: [
       "Claude Code failed: Unable to start",
       "api_key=[REDACTED]",
       "Authorization: [REDACTED]",
       "Request used Bearer [REDACTED]",
-      "Credential was [REDACTED]",
+      "Credentials were [REDACTED] and [REDACTED]",
     ].join("\n"),
   });
   expect(events).toEqual([]);

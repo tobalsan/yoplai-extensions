@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { redact } from "../local-cli/errors.js";
+import { environmentCredentials, redact } from "../local-cli/errors.js";
 import type { RuntimeMcp, RuntimeRunParams } from "../local-cli/runtime.js";
 
 const yoplaiToolPrefix = "mcp__yoplai__";
@@ -48,6 +48,7 @@ function resultText(value: unknown): string {
 }
 
 type DeltaKind = "text" | "thinking";
+type TextSlot = { kind: DeltaKind; safe: string; pending: string };
 
 export class ClaudeTurn {
   private messageId?: string;
@@ -63,16 +64,135 @@ export class ClaudeTurn {
   hasContent = false;
   private readonly tools = new Map<string, { name: string; bridgeName?: string; parentToolCallId?: string }>();
 
-  constructor(private readonly params: RuntimeRunParams, private sessionId?: string, private readonly mcp?: RuntimeMcp) {}
+  private readonly credentials: string[];
+  private readonly pending = new Map<string | null, Map<DeltaKind, TextSlot[]>>();
+  private readonly emissions: (TextSlot | (() => void))[] = [];
+
+  constructor(private readonly params: RuntimeRunParams, private sessionId?: string, private readonly mcp?: RuntimeMcp) {
+    this.credentials = environmentCredentials(params.env);
+  }
+
+  private redactToolText(text: string): string {
+    for (const credential of this.credentials) text = text.replaceAll(credential, "[REDACTED]");
+    return text;
+  }
+
+  private redactToolArguments(value: unknown): unknown {
+    if (typeof value === "string") return this.redactToolText(value);
+    if (typeof value === "number" && this.credentials.includes(String(value))) return "[REDACTED]";
+    if (Array.isArray(value)) return value.map((item) => this.redactToolArguments(item));
+    if (value !== null && typeof value === "object") {
+      const entries = Object.entries(value).map(([key, item]) => ({ key, item, redactedKey: this.redactToolText(key) }));
+      const usedKeys = new Set(entries.filter(({ key, redactedKey }) => key === redactedKey).map(({ key }) => key));
+      return Object.fromEntries(entries.map(({ key, item, redactedKey }) => {
+        let outputKey = redactedKey;
+        if (key !== redactedKey) {
+          for (let suffix = 2; usedKeys.has(outputKey); suffix++) outputKey = `${redactedKey}-${suffix}`;
+          usedKeys.add(outputKey);
+        }
+        return [outputKey, this.redactToolArguments(item)];
+      }));
+    }
+    return value;
+  }
 
   private emit(type: DeltaKind, data: string) {
-    this.hasContent = true;
     this.params.onEvent({ type, data });
     this.params.onHistoryEvent({
       type: type === "text" ? "assistant_text" : "assistant_thinking",
       text: data,
       timestamp: Date.now(),
     });
+  }
+
+  private drainEmissions() {
+    let index = 0;
+    for (; index < this.emissions.length; index++) {
+      const slot = this.emissions[index];
+      if (typeof slot === "function") {
+        slot();
+        continue;
+      }
+      if (slot.safe) {
+        this.emit(slot.kind, slot.safe);
+        slot.safe = "";
+      }
+      // Later streams and tools must wait behind this unresolved text.
+      if (slot.pending && !this.params.abortSignal.aborted) break;
+    }
+    this.emissions.splice(0, index);
+    if (this.params.abortSignal.aborted) this.pending.clear();
+  }
+
+  private endText(parent: string | null) {
+    const pending = this.pending.get(parent);
+    this.pending.delete(parent);
+    if (pending && !this.params.abortSignal.aborted) {
+      for (const slots of pending.values()) this.resolveText(slots, true);
+    }
+  }
+
+  private endAllText() {
+    for (const parent of this.pending.keys()) this.endText(parent);
+    this.drainEmissions();
+  }
+
+  private resolveText(slots: TextSlot[], final: boolean) {
+    const text = slots.map((slot) => slot.pending).join("");
+    let index = 0;
+    let position = 0;
+    let slotEnd = slots[0].pending.length;
+    // Keep literal characters at their original delta positions. A replacement
+    // belongs to the slot where the credential started, even across many deltas.
+    const consume = (end: number, redacted = false) => {
+      if (redacted) slots[index].safe += "[REDACTED]";
+      while (position < end) {
+        const next = Math.min(end, slotEnd);
+        const slot = slots[index];
+        if (!redacted) slot.safe += text.slice(position, next);
+        position = next;
+        if (position === slotEnd) {
+          slot.pending = "";
+          slotEnd += slots[++index]?.pending.length ?? 0;
+        }
+      }
+    };
+    let offset = 0;
+    while (offset < text.length) {
+      const remaining = text.length - offset;
+      const credential = this.credentials.find((value) => value.length <= remaining
+        ? text.startsWith(value, offset)
+        : !final && value.startsWith(text.slice(offset)));
+      if (!credential) {
+        offset++;
+      } else if (remaining < credential.length) {
+        // A longer match may still complete; at message end only complete matches count.
+        break;
+      } else {
+        consume(offset);
+        offset += credential.length;
+        consume(offset, true);
+      }
+    }
+    consume(offset);
+    if (index < slots.length) slots[index].pending = text.slice(position, slotEnd);
+    slots.splice(0, index);
+  }
+
+  private emitText(parent: string | null, kind: DeltaKind, data: string) {
+    this.hasContent = true;
+    if (this.params.abortSignal.aborted) return;
+    const slot = { kind, safe: "", pending: data };
+    this.emissions.push(slot);
+    const kinds = this.pending.get(parent) ?? new Map<DeltaKind, TextSlot[]>();
+    const slots = kinds.get(kind) ?? [];
+    slots.push(slot);
+    this.resolveText(slots, false);
+    if (slots.length) kinds.set(kind, slots);
+    else kinds.delete(kind);
+    if (kinds.size) this.pending.set(parent, kinds);
+    else this.pending.delete(parent);
+    this.drainEmissions();
   }
 
   async accept(line: string) {
@@ -89,10 +209,20 @@ export class ClaudeTurn {
       await this.params.host.sessionMeta.write("cliSession", { runtime: "claude-code", id: event.session_id });
       this.sessionId = event.session_id;
     }
-    if (this.params.abortSignal.aborted) return;
+    if (this.params.abortSignal.aborted) {
+      this.drainEmissions();
+      return;
+    }
     const parent = event.parent_tool_use_id || null;
     const main = parent === null;
     if (event.type === "system" && event.subtype === "init") this.model = event.model;
+    // Claude's assistant events can be block snapshots, not message boundaries.
+    if (event.type === "stream_event" && (
+      event.event?.type === "message_start" || event.event?.type === "message_stop"
+    )) {
+      this.endText(parent);
+      this.drainEmissions();
+    }
     if (event.type === "stream_event" && event.event?.type === "message_start") {
       const messageId = event.event.message?.id;
       this.streamed.set(parent, { messageId, kinds: new Set() });
@@ -115,7 +245,7 @@ export class ClaudeTurn {
       streamed.kinds.add(kind);
       this.streamed.set(parent, streamed);
       if (main && kind === "text") this.partialText += data;
-      this.emit(kind, data);
+      this.emitText(parent, kind, data);
     }
     if (event.type === "assistant") {
       if (event.is_api_error_message) {
@@ -132,10 +262,10 @@ export class ClaudeTurn {
       for (const block of event.message?.content ?? []) {
         if (block.type === "text" && block.text) {
           if (main) this.text += block.text;
-          if (!kinds?.has("text")) this.emit("text", block.text);
+          if (!kinds?.has("text")) this.emitText(parent, "text", block.text);
         }
         if (block.type === "thinking" && block.thinking && !kinds?.has("thinking")) {
-          this.emit("thinking", block.thinking);
+          this.emitText(parent, "thinking", block.thinking);
         }
         if (block.type === "tool_use" && block.id && block.name) {
           this.hasContent = true;
@@ -145,9 +275,13 @@ export class ClaudeTurn {
           const tool = { name: display?.name ?? block.name, parentToolCallId: parent ?? undefined, bridgeName };
           this.tools.set(block.id, tool);
           const identity = { id: block.id, name: tool.name, ...(parent ? { parentToolCallId: parent } : {}), ...(display?.view ? { view: display.view } : {}) };
-          this.params.onEvent({ type: "tool_start", toolName: tool.name });
-          this.params.onEvent({ type: "tool_call", ...identity, arguments: block.input });
-          this.params.onHistoryEvent({ type: "tool_call", ...identity, args: block.input, timestamp: Date.now() });
+          const args = this.redactToolArguments(block.input);
+          this.emissions.push(() => {
+            this.params.onEvent({ type: "tool_start", toolName: tool.name });
+            this.params.onEvent({ type: "tool_call", ...identity, arguments: args });
+            this.params.onHistoryEvent({ type: "tool_call", ...identity, args, timestamp: Date.now() });
+          });
+          this.drainEmissions();
         }
       }
       // Claude can emit a complete assistant event for each block of one message.
@@ -168,16 +302,20 @@ export class ClaudeTurn {
         const display = tool.bridgeName ? this.mcp?.resolveTool(tool.bridgeName, id, "result") : undefined;
         if (display?.hidden) continue;
         const result = {
-          id, name: display?.name ?? tool.name, content: resultText(block.content), isError: block.is_error === true,
+          id, name: display?.name ?? tool.name, content: this.redactToolText(resultText(block.content)), isError: block.is_error === true,
           ...(tool.parentToolCallId ? { parentToolCallId: tool.parentToolCallId } : {}),
           ...(display?.view ? { view: display.view } : {}),
         };
-        this.params.onEvent({ type: "tool_end", toolName: result.name, isError: result.isError });
-        this.params.onEvent({ type: "tool_result", ...result });
-        this.params.onHistoryEvent({ type: "tool_result", ...result, timestamp: Date.now() });
+        this.emissions.push(() => {
+          this.params.onEvent({ type: "tool_end", toolName: result.name, isError: result.isError });
+          this.params.onEvent({ type: "tool_result", ...result });
+          this.params.onHistoryEvent({ type: "tool_result", ...result, timestamp: Date.now() });
+        });
+        this.drainEmissions();
       }
     }
     if (event.type === "result") {
+      this.endAllText();
       this.receivedResult = true;
       this.stopReason = event.stop_reason ?? this.stopReason;
       if (event.is_error || event.subtype?.startsWith("error_")) {
@@ -189,6 +327,7 @@ export class ClaudeTurn {
   }
 
   finish() {
+    this.endAllText();
     if (!this.receivedResult) return;
     this.params.onHistoryEvent({
       type: "meta", provider: "claude-code", model: this.model, stopReason: this.stopReason, timestamp: Date.now(),
@@ -201,6 +340,6 @@ export class ClaudeTurn {
   }
 
   reply() {
-    return { text: redact(this.result ?? this.text + this.partialText) };
+    return { text: redact(this.result ?? this.text + this.partialText, this.params.env) };
   }
 }

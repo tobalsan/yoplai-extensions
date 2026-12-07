@@ -37,6 +37,7 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
   try {
     child = spawn(binary.path, args, {
       cwd: options.cwd,
+      // Retain own undefined entries: spawn otherwise forwards the parent's NODE_V8_COVERAGE.
       env: options.env ? { ...(binary.env ?? process.env), ...options.env } : binary.env,
       detached: true,
       stdio: "pipe",

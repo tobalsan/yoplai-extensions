@@ -46,6 +46,9 @@ lines.on("line", (line) => {
       result(id, {});
       break;
     case "model/list":
+      if (scenario.envKeys) log({ method: "probe-env", env: Object.fromEntries(
+        scenario.envKeys.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]),
+      ) });
       if (scenario.models === "hangs") break;
       if (scenario.models === "failed") {
         send({ id, error: { code: -32603, message: "Model list unavailable" } });
@@ -72,6 +75,9 @@ lines.on("line", (line) => {
       result(id, { thread: { id: "thread-fixture" }, model: "invented-model" });
       break;
     case "turn/start":
+      if (scenario.reportBack) {
+        require("node:child_process").execFileSync(scenario.reportBack.path, scenario.reportBack.args);
+      }
       if (scenario.childIgnoresTerm) {
         const { spawn } = require("node:child_process");
         const child = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: "ignore" });
