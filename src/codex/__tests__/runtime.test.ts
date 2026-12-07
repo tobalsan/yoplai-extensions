@@ -464,6 +464,16 @@ test("omits usage when the final update is unusable after a valid one", async ()
   expect(history.at(-1)).toMatchObject({ type: "turn_end" });
 });
 
+test("omits usage when the final update has a null last after a valid one", async () => {
+  const { runtime, params, history } = await setup({ events: [
+    tokenUsage({ inputTokens: 1000, cachedInputTokens: 800, outputTokens: 10 }, 1010),
+    { method: "thread/tokenUsage/updated", params: { threadId: "thread-fixture", turnId: "turn-fixture", tokenUsage: { last: null } } },
+  ] });
+  await runtime.run(params);
+  expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+  expect(history.at(-1)).toMatchObject({ type: "turn_end" });
+});
+
 test.each([
   ["no update", []],
   ["a non-numeric last", [tokenUsage({ inputTokens: "many", cachedInputTokens: 1 }, 5)]],
