@@ -113,7 +113,7 @@ export function createCodexExtension() {
       if (abortSignal.aborted) return { text: "", aborted: true };
       if (!binary) {
         const lookedIn = path === undefined ? "PATH | login-shell PATH"
-          : typeof path === "string" ? `extensions.codex.path ${redact(path)}` : "extensions.codex.path";
+          : typeof path === "string" ? `extensions.codex.path ${redact(path, params.env)}` : "extensions.codex.path";
         throw new UserFacingError(`Codex is not installed (looked in: ${lookedIn})`);
       }
       return runCodex(binary, params);

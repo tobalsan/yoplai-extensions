@@ -99,6 +99,25 @@ async function requests(): Promise<Array<{ method: string; args?: string[]; para
   return (await readFile(join(dir, "requests.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
 }
 
+test("forwards the turn environment to Antigravity", async () => {
+  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
+  const env = {
+    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
+    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
+    YOPLAI_CONVERSATION_REF: "conversation-1",
+  };
+  await fakeAgy(`
+if (method === "initialize") {
+  fs.writeFileSync("turn-env.json", JSON.stringify(Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => ${JSON.stringify([...Object.keys(env), "YOPLAI_TEST_INHERITED"])}.includes(key)),
+  )));
+}
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined } })).toEqual({ text: "Hello!" });
+  expect(JSON.parse(await readFile(join(dir, "turn-env.json"), "utf8"))).toStrictEqual(env);
+});
+
 test("streams thoughts and text, returns the answer and saves the ACP session", async () => {
   await fakeAgy();
   const { runtime, params, events, history, meta } = await setup();

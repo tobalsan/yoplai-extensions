@@ -4,7 +4,10 @@ const readline = require("node:readline");
 const { join } = require("node:path");
 const scenario = JSON.parse(fs.readFileSync(join(__dirname, "scenario.json"), "utf8"));
 const log = (entry) => fs.appendFileSync(join(__dirname, "calls.jsonl"), JSON.stringify(entry) + "\n");
-log({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), hasToken: !!process.env.YOPLAI_MCP_TOKEN });
+const env = scenario.envKeys && Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => scenario.envKeys.includes(key)),
+);
+log({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), hasToken: !!process.env.YOPLAI_MCP_TOKEN, env });
 const send = (packet) => console.log(JSON.stringify(packet));
 const notify = (method, params) => send({ method, params });
 const result = (id, value) => send({ id, result: value });

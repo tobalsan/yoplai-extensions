@@ -111,7 +111,7 @@ export function createOpenCodeExtension() {
       if (abortSignal.aborted) return { text: "", aborted: true };
       if (!binary) {
         const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.opencode.path ${redact(configured)}` : "extensions.opencode.path";
+          : typeof configured === "string" ? `extensions.opencode.path ${redact(configured, params.env)}` : "extensions.opencode.path";
         throw new UserFacingError(`OpenCode is not installed (looked in: ${lookedIn})`);
       }
       const { text, renderedContext } = await params.host.systemPrompt();
@@ -152,10 +152,10 @@ export function createOpenCodeExtension() {
         const client = startAcp(binary, {
           cwd,
           args: ["acp"],
-          env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: [promptFile] }) },
+          env: { ...params.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: [promptFile] }) },
           bearerToken: mcp?.token,
           onNotification: (method, data) => turn.accept(method, data),
-          onRequest: (method, data) => method === "session/request_permission" ? respondToPermission(displayName, data, mcp?.token) : undefined,
+          onRequest: (method, data) => method === "session/request_permission" ? respondToPermission(displayName, data, mcp?.token, params.env) : undefined,
         });
         acp = client;
         abortSignal.addEventListener("abort", stop, { once: true });
@@ -233,7 +233,7 @@ export function createOpenCodeExtension() {
         const stderr = diagnostics?.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
         const detail = message || stderr || diagnostics?.errorCode
           || (diagnostics?.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
-        throw new UserFacingError(`OpenCode failed: ${redactDiagnostic(detail, mcp?.token)}`);
+        throw new UserFacingError(`OpenCode failed: ${redactDiagnostic(detail, mcp?.token, params.env)}`);
       }
       return turn.reply();
     },

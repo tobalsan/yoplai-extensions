@@ -87,7 +87,7 @@ export function createClaudeCodeExtension() {
       if (params.abortSignal.aborted) return { text: "", aborted: true };
       if (!binary) {
         const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.claude-code.path ${redact(configured)}`
+          : typeof configured === "string" ? `extensions.claude-code.path ${redact(configured, params.env)}`
           : "extensions.claude-code.path";
         throw new UserFacingError(`Claude Code is not installed (looked in: ${lookedIn})`);
       }
@@ -136,7 +136,7 @@ export function createClaudeCodeExtension() {
           const turn = new ClaudeTurn(params, sessionId, mcp);
           const turnArgs = [...args, ...(sessionId ? ["--resume", sessionId] : [])];
           const run = (flag: string, value: string) => runCli(binary, [...turnArgs, flag, value], {
-            cwd: params.workspaceDir, input, onLine: (line) => turn.accept(line), signal: params.abortSignal,
+            cwd: params.workspaceDir, env: params.env, input, onLine: (line) => turn.accept(line), signal: params.abortSignal,
           });
           let result = await run("--append-system-prompt", text);
           if (result.errorCode === "E2BIG" && !result.aborted) {
@@ -163,7 +163,7 @@ export function createClaudeCodeExtension() {
           }
           const detail = diagnostic || stderr.trim().split(/\r?\n/).slice(-5).join("\n")
             || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
-          throw new UserFacingError(`Claude Code failed: ${redact(mcp ? detail.replaceAll(mcp.token, "[REDACTED]") : detail)}`);
+          throw new UserFacingError(`Claude Code failed: ${redact(mcp ? detail.replaceAll(mcp.token, "[REDACTED]") : detail, params.env)}`);
         }
         return reply;
       } finally {

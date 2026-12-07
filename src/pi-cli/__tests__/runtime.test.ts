@@ -58,6 +58,24 @@ async function setup(config: { path?: string } = { path: binary }) {
   return { runtime, params, events, history, sessionMeta };
 }
 
+test("forwards the turn environment to Pi CLI", async () => {
+  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
+  const env = {
+    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
+    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
+    YOPLAI_CONVERSATION_REF: "conversation-1",
+  };
+  await fakePi(`
+fs.writeFileSync("turn-env.json", JSON.stringify(Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => ${JSON.stringify([...Object.keys(env), "YOPLAI_TEST_INHERITED"])}.includes(key)),
+)));
+reply("Done.");
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined } })).toEqual({ text: "Done." });
+  expect(JSON.parse(await readFile(join(dir, "turn-env.json"), "utf8"))).toStrictEqual(env);
+});
+
 test("streams the recorded Pi turn and saves the last assistant reply", async () => {
   // Native Pi 1.8.0, using a local model endpoint and an invented prompt.
   const fixture = await readFile(new URL("./fixtures/pi-1.8.0.jsonl", import.meta.url), "utf8");

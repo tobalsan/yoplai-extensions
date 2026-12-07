@@ -4,8 +4,8 @@ export class UserFacingError extends Error {
 
 const secretKey = /authorization|token|secret|password|credential|api[-_]?key|signature/i;
 
-export function redact(text: string): string {
-  const credentials = Object.entries(process.env)
+export function redact(text: string, env?: NodeJS.ProcessEnv): string {
+  const credentials = [...Object.entries(process.env), ...Object.entries(env ?? {})]
     .filter(([name, value]) => value && secretKey.test(name))
     .flatMap(([, value]) => value ? [value] : [])
     .sort((a, b) => b.length - a.length);

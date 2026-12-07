@@ -201,6 +201,6 @@ export class ClaudeTurn {
   }
 
   reply() {
-    return { text: redact(this.result ?? this.text + this.partialText) };
+    return { text: redact(this.result ?? this.text + this.partialText, this.params.env) };
   }
 }

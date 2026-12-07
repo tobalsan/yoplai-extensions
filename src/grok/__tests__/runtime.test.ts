@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import * as binaryDiscovery from "../../local-cli/binary.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createGrokExtension } from "../index.js";
 
@@ -88,6 +89,24 @@ async function readPackets(file: string): Promise<unknown[]> {
 async function requests(): Promise<Array<{ method: string; params: unknown; id?: unknown; result?: unknown }>> {
   return (await readPackets("requests.jsonl")) as Awaited<ReturnType<typeof requests>>;
 }
+
+test("forwards the turn environment to Grok without overriding its updater setting", async () => {
+  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
+  const env = {
+    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
+    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
+    YOPLAI_CONVERSATION_REF: "conversation-1",
+  };
+  await fakeGrok("", `
+fs.writeFileSync("turn-env.json", JSON.stringify(Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => ${JSON.stringify([...Object.keys(env), "YOPLAI_TEST_INHERITED"])}.includes(key)),
+)));
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined, GROK_DISABLE_AUTOUPDATER: "0" } })).toEqual({ text: "Hello!" });
+  expect(JSON.parse(await readFile(join(dir, "turn-env.json"), "utf8"))).toStrictEqual(env);
+  expect(await readPackets("spawn.jsonl")).toMatchObject([{ disableUpdater: "1" }]);
+});
 
 test("launches a private Grok process, authenticates with the cached login and saves the ACP session", async () => {
   await fakeGrok();
@@ -239,6 +258,26 @@ test("uses a nonblank API key and makes authentication failures actionable", asy
     { methodId: "xai.api_key" },
     { methodId: "cached_token" },
   ]);
+});
+
+test.each([
+  { scenario: "the turn supplies the key", parentKey: undefined, env: { XAI_API_KEY: "example-turn-key" }, methodId: "xai.api_key" },
+  { scenario: "the turn clears the key", parentKey: "example-parent-key", env: { XAI_API_KEY: undefined }, methodId: "cached_token" },
+  { scenario: "the binary supplies the key", parentKey: undefined, binaryKey: "example-binary-key", env: {}, methodId: "xai.api_key" },
+])("authenticates against the child environment when $scenario", async ({ parentKey, binaryKey, env, methodId }) => {
+  vi.stubEnv("XAI_API_KEY", parentKey);
+  if (binaryKey) {
+    vi.spyOn(binaryDiscovery, "findBinary").mockResolvedValue({ path: binary, env: { ...process.env, XAI_API_KEY: binaryKey } });
+  }
+  await fakeGrok(`
+    if (method === "authenticate") {
+      const expected = process.env.XAI_API_KEY ? "xai.api_key" : "cached_token";
+      if (params.methodId !== expected) { fail(-32603, "Expected " + expected); return; }
+    }
+  `);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env })).toEqual({ text: "Hello!" });
+  expect((await requests()).find(({ method }) => method === "authenticate")?.params).toEqual({ methodId });
 });
 
 test("prefers a saved grok login over XAI_API_KEY", async () => {

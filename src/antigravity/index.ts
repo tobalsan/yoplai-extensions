@@ -150,7 +150,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       if (abortSignal.aborted) return { text: "", aborted: true };
       if (!binary) {
         const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.antigravity.path ${redact(configured)}` : "extensions.antigravity.path";
+          : typeof configured === "string" ? `extensions.antigravity.path ${redact(configured, params.env)}` : "extensions.antigravity.path";
         throw new UserFacingError(`Antigravity is not installed (looked in: ${lookedIn})`);
       }
       const { text, renderedContext } = await params.host.systemPrompt();
@@ -170,11 +170,12 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       const cwd = params.workspaceDir;
       const client = startAcp(binary, {
         cwd,
+        env: params.env,
         args: mcp ? [...acpArgs, "--process-per-session"] : acpArgs,
         bearerToken: mcp?.token,
         onNotification: (method, data) => turn.accept(method, data),
         onRequest: (method, data) => method === "session/request_permission"
-          ? respondToPermission(displayName, data, mcp?.token) : undefined,
+          ? respondToPermission(displayName, data, mcp?.token, params.env) : undefined,
       });
       let promptSessionId: string | undefined;
       let cancelDeadline: NodeJS.Timeout | undefined;
@@ -266,7 +267,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
         const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
         const detail = message || stderr || diagnostics.errorCode
           || (diagnostics.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
-        throw new UserFacingError(`Antigravity failed: ${redactDiagnostic(detail, mcp?.token)}`);
+        throw new UserFacingError(`Antigravity failed: ${redactDiagnostic(detail, mcp?.token, params.env)}`);
       }
       return reply;
     },

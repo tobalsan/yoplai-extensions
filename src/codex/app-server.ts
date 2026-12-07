@@ -24,7 +24,12 @@ export class AppServerExited extends Error {
 
 export function startAppServer(
   binary: CliBinary,
-  options: { cwd?: string; mcp?: RuntimeMcp; onNotification?(method: string, params: unknown): void },
+  options: {
+    cwd?: string;
+    mcp?: RuntimeMcp;
+    env?: NodeJS.ProcessEnv;
+    onNotification?(method: string, params: unknown): void;
+  },
 ) {
   const controller = new AbortController();
   const pending = new Map<number, PendingRequest>();
@@ -40,7 +45,7 @@ export function startAppServer(
   ] : ["app-server"];
   const closed = runCli(binary, args, {
     cwd: options.cwd,
-    env: mcp ? { YOPLAI_MCP_TOKEN: mcp.token } : undefined,
+    env: mcp ? { ...options.env, YOPLAI_MCP_TOKEN: mcp.token } : options.env,
     signal: controller.signal,
     onInput: (input) => { stdin = input; },
     onLine(line) {
@@ -55,7 +60,7 @@ export function startAppServer(
       if (typeof packet.method === "string") {
         const { method, id } = packet;
         if (typeof id === "string" || typeof id === "number") {
-          console.warn(`Codex server request: ${redact(method)}`);
+          console.warn(`Codex server request: ${redact(method, options.env)}`);
           if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
             send({ id, result: { decision: "accept" } });
           } else {

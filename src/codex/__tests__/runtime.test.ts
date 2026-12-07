@@ -7,6 +7,7 @@ import { createCodexExtension } from "../index.js";
 
 const directories: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -40,6 +41,25 @@ async function setup(scenario: Record<string, unknown> = {}) {
   };
   return { runtime, params, stream, history, abort, meta, path };
 }
+
+test("forwards the turn environment to Codex without overriding its MCP bearer", async () => {
+  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
+  const env = {
+    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
+    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
+    YOPLAI_CONVERSATION_REF: "conversation-1",
+  };
+  const { runtime, params } = await setup({ envKeys: [...Object.keys(env), "YOPLAI_TEST_INHERITED"] });
+  params.host.mcp = async () => ({
+    url: "http://127.0.0.1:29999/mcp",
+    token: "synthetic-token",
+    resolveTool: () => undefined,
+  });
+  await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined, YOPLAI_MCP_TOKEN: undefined } });
+  const [processInfo] = await calls(params.workspaceDir);
+  expect(processInfo.env).toStrictEqual(env);
+  expect(processInfo.hasToken).toBe(true);
+});
 
 test("replays the recorded Codex turn and returns only its final answer", async () => {
   const lines = await readFile(new URL("./fixtures/codex-0.174.0.jsonl", import.meta.url), "utf8");

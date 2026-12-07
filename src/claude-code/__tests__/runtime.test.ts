@@ -55,6 +55,24 @@ async function setup(config: { path?: string } = { path: binary }) {
   return { runtime, params, events, history, sessionMeta };
 }
 
+test("forwards the turn environment to Claude Code", async () => {
+  vi.stubEnv("YOPLAI_TEST_INHERITED", "inherited");
+  const env = {
+    YOPLAI_CONVERSATION_AGENT_ID: "agent-1",
+    YOPLAI_CONVERSATION_OWNER_ID: "owner-1",
+    YOPLAI_CONVERSATION_REF: "conversation-1",
+  };
+  await fakeClaude(`
+fs.writeFileSync("turn-env.json", JSON.stringify(Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => ${JSON.stringify([...Object.keys(env), "YOPLAI_TEST_INHERITED"])}.includes(key)),
+)));
+emit({ type: "result", result: "Done." });
+`);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, env: { ...env, YOPLAI_TEST_INHERITED: undefined } })).toEqual({ text: "Done." });
+  expect(JSON.parse(await readFile(join(dir, "turn-env.json"), "utf8"))).toStrictEqual(env);
+});
+
 test("sends the original message on stdin, streams Claude's answer, and records the turn", async () => {
   await fakeClaude(`
 fs.writeFileSync("invocation.json", JSON.stringify({ args, input, cwd: process.cwd() }));
@@ -195,8 +213,8 @@ emit({ type: "result", result: priorId ? "Resumed " + priorId : "Started fresh" 
   expect(fresh.sessionMeta.get("cliSession")).toEqual({ runtime: "claude-code", id: "session-garden" });
 });
 
-test("shows the last five stderr lines from a failed run with credentials redacted", async () => {
-  vi.stubEnv("ANTHROPIC_API_KEY", "fake-environment-credential");
+test("shows the last five stderr lines with inherited and turn-only credentials redacted", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "fake-inherited-credential");
   await fakeClaude(`
 console.error("x".repeat(8192));
 console.error("Hide this sixth line");
@@ -204,18 +222,18 @@ console.error("Unable to start");
 console.error("api_key=fake-api-key");
 console.error("Authorization: Bearer fake-header-token");
 console.error("Request used Bearer fake-bearer-token");
-console.error("Credential was " + process.env.ANTHROPIC_API_KEY);
+console.error("Credentials were fake-inherited-credential and " + process.env.ANTHROPIC_API_KEY);
 process.exitCode = 1;
 `);
   const { runtime, params, events } = await setup();
-  await expect(runtime.run(params)).rejects.toMatchObject({
+  await expect(runtime.run({ ...params, env: { ANTHROPIC_API_KEY: "fake-turn-credential" } })).rejects.toMatchObject({
     userFacing: true,
     message: [
       "Claude Code failed: Unable to start",
       "api_key=[REDACTED]",
       "Authorization: [REDACTED]",
       "Request used Bearer [REDACTED]",
-      "Credential was [REDACTED]",
+      "Credentials were [REDACTED] and [REDACTED]",
     ].join("\n"),
   });
   expect(events).toEqual([]);

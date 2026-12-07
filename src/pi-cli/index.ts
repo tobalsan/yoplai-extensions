@@ -88,7 +88,7 @@ export function createPiCliExtension() {
       if (params.abortSignal.aborted) return { text: "", aborted: true };
       if (!binary) {
         const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.pi-cli.path ${redact(configured)}`
+          : typeof configured === "string" ? `extensions.pi-cli.path ${redact(configured, params.env)}`
           : "extensions.pi-cli.path";
         throw new UserFacingError(`Pi CLI is not installed (looked in: ${lookedIn})`);
       }
@@ -126,7 +126,7 @@ export function createPiCliExtension() {
         await writeFile(file, text, { mode: 0o600 });
         if (!savedSession) await params.host.sessionMeta.write("cliSession", { runtime: id, id: sessionId });
         result = await runCli(binary, [...args, "--append-system-prompt", file], {
-          cwd: params.workspaceDir, input, onLine: (line) => turn.accept(line), signal: params.abortSignal,
+          cwd: params.workspaceDir, env: params.env, input, onLine: (line) => turn.accept(line), signal: params.abortSignal,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -144,7 +144,7 @@ export function createPiCliExtension() {
           .map((line) => line.trim()).filter(Boolean);
         const detail = diagnostic || lines.slice(-5).join("\n")
           || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
-        throw new UserFacingError(`Pi CLI failed: ${redact(detail)}`);
+        throw new UserFacingError(`Pi CLI failed: ${redact(detail, params.env)}`);
       }
       if (savedSession && result.stderr.includes(`No project session found with id '${sessionId}';`)) {
         params.onEvent({ type: "text", data: "\n\n_Note: the previous Pi session was not found; started a new one._" });
