@@ -25,6 +25,19 @@ export function routeContext(query: Record<string, string>, identity: Record<str
   };
 }
 
+/** Route context with a JSON body. `json` answers the bare body, or `{ body, status }` for a status other than 200. */
+export function bodyContext(query: Record<string, string>, body?: unknown, options: { identity?: Record<string, unknown>; managesAgent?: boolean } = {}) {
+  const identity = options.identity ?? { user: { id: "user-a", role: "user" } };
+  return {
+    get: (key: string) => key === "multiUserAuthContext" ? identity : key === "mcpCanManageAgent" ? options.managesAgent : undefined,
+    req: { query: (name: string) => name === "scope" ? (query[name] ?? "team") : query[name], json: async () => body },
+    json: (value: unknown, status?: number) => status === undefined || status === 200 ? value : { body: value, status },
+    text: (value: string, status?: number) => ({ body: value, status }),
+    html: (value: string, status?: number) => ({ body: value, status }),
+    redirect: (url: string) => ({ redirect: url }),
+  };
+}
+
 export function tempDirs() {
   const dirs: string[] = [];
   return {

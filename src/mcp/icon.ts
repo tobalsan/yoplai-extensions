@@ -154,6 +154,7 @@ async function findIcon(origin: string): Promise<string | undefined> {
 
 /** Hosted MCP servers whose serverInfo/site give no usable label or icon (e.g. Google reports "StatelessServer"). */
 const KNOWN_SERVERS: Record<string, { title: string; iconUrl: string }> = {
+  "mcp.slack.com": { title: "Slack", iconUrl: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect x='3' y='9.5' width='9' height='3.5' rx='1.75' fill='%2336C5F0'/><rect x='11' y='3' width='3.5' height='9' rx='1.75' fill='%232EB67D'/><rect x='12' y='11' width='9' height='3.5' rx='1.75' fill='%23ECB22E'/><rect x='9.5' y='12' width='3.5' height='9' rx='1.75' fill='%23E01E5A'/></svg>" },
   "calendarmcp.googleapis.com": { title: "Google Calendar", iconUrl: "https://ssl.gstatic.com/calendar/images/dynamiclogo_2020q4/calendar_31_2x.png" },
 };
 

@@ -112,6 +112,16 @@ Servers that answer an unauthenticated `initialize` with 200 are still treated a
 { "url": "https://mcp.slack.com/mcp", "oauth": { "clientId": "${SLACK_MCP_CLIENT_ID}", "clientSecret": "${SLACK_MCP_CLIENT_SECRET}" } }
 ```
 
+### OAuth app from the UI
+
+Admins, superadmins and single users can set up a server without dynamic client registration in the UI instead of editing `mcp.json`:
+
+- `POST /mcp/servers` for such a server answers `422 { error: "oauth_client_required", message, name, redirectUri, displayName?, iconUrl? }` and writes nothing. `iconUrl` is the site icon, looked up on the spot when not cached (bounded to 5 seconds overall, so a first add of a new host still shows its icon). The caller shows `redirectUri` (register it on the provider's app) and asks for the app's client ID and optional secret.
+- The same POST with `oauth: { clientId, clientSecret? }` starts the sign-in with that app and writes nothing yet. After the code exchange succeeds, the callback saves `{ url, yoplaiManaged: true, oauth: { clientId, clientSecret: "${MCP_<SERVER>_CLIENT_SECRET}" } }` in the agent's `mcp.json` (the name is already free, or the flow fails). A failed, abandoned or cancelled sign-in leaves `mcp.json` and `.env` untouched.
+- The client secret is stored only in the agent's `.env`, written through the host `updateAgentEnv` hook (it also signals the env change, so the agent's Durable sandbox containers restart). `<SERVER>` is the server key upper-cased with runs of non-alphanumerics as `_`; if another entry already refers to that name, `_2`, `_3`... go before `_CLIENT_SECRET`. Existing literal secrets in `mcp.json` stay as they are; the next replace moves them to `.env`. On a gateway without the hook, a secret is refused (400); a client without a secret still works.
+- `GET /mcp/servers/config` returns `oauthRedirectUri` for HTTP servers. `POST /mcp/servers/config` keeps the stored secret for the mask, writes any other submitted secret to `.env` (even a `${NAME}` look-alike), and removes the var when the secret is dropped. Removing a server removes its own `MCP_..._CLIENT_SECRET` var when no other entry refers to it; any other ref is never deleted.
+- `GET /mcp/oauth/status` adds `failedAttempts: [{ url, kind, at }]` for the scope asked: the last failed sign-in per server URL, `kind` one of `client` (invalid client or secret), `redirect` (redirect URL refused) or `other`. It is kept in memory, cleared by a new attempt or a success, and holds no provider text or secret.
+
 Migration: installs that used `oauth.providers.google` or `oauth.providers.hubspot` for an MCP server must add an `oauth` block to that server in `mcp.json`. Users connect again once.
 
 Set `BASE_URL` to the public gateway origin so the OAuth provider can return to the gateway. Top-level `env` in `yoplai.json` is sufficient; do not include an `/api` suffix:

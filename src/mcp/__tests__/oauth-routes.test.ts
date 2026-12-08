@@ -59,7 +59,7 @@ describe("MCP OAuth routes", () => {
     await expect(routes.routes.get("GET /mcp/oauth/status")!(context({ agent: "casey" }))).resolves.toEqual({ servers: [
       { name: "claap", url: "https://api.claap.io/mcp", auth: "oauth", state: "disconnected" },
       { name: "static", url: "https://static.test/mcp", auth: "static", state: "static" },
-    ], canConfigureTeam: true });
+    ], failedAttempts: [], canConfigureTeam: true });
     expect(fetchMock).toHaveBeenCalledWith("https://api.claap.io/mcp", expect.any(Object));
     expect(fetchMock).not.toHaveBeenCalledWith("https://static.test/mcp", expect.any(Object));
   });
@@ -80,7 +80,7 @@ describe("MCP OAuth routes", () => {
     await expect(routes.routes.get("GET /mcp/oauth/status")!(context({ agent: "casey" }))).resolves.toEqual({ servers: [
       { name: "calendar", url: "https://calendarmcp.googleapis.com/mcp/v1", auth: "oauth", state: "disconnected" },
       { name: "plain", url: "https://plain.test/mcp", auth: "static", state: "static" },
-    ], canConfigureTeam: true });
+    ], failedAttempts: [], canConfigureTeam: true });
   });
 
   it("falls back to root protected-resource metadata", async () => {
@@ -125,7 +125,7 @@ describe("MCP OAuth routes", () => {
 
     await expect(routes.routes.get("GET /mcp/oauth/status")!(context({ agent: "casey" }))).resolves.toEqual({ servers: [
       { name: "workspace", url: "https://workspace.test/mcp", auth: "static", state: "static" },
-    ], canConfigureTeam: true });
+    ], failedAttempts: [], canConfigureTeam: true });
   });
 
   it("returns an HTML failure page for invalid callback state", async () => {
