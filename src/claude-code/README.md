@@ -37,6 +37,8 @@ You can also set `extensions.claude-code.path` in `yoplai.json`. A nonblank path
 
 ## Runs and permissions
 
+Claude Code 2.1.337 accepts inline images on normal turns through streaming JSON input, including on resumed sessions.
+
 - Use a single-user gateway on macOS or Linux. Claude Code runs directly on the host with full tool permissions in the agent workspace.
 - Model routing, fallback models, codemode, tool deferral, managed skill selection, and web compaction are Pi features.
 - Each chat retains its Claude session across gateway restarts. A new chat or Durable thread fork starts its own Claude session.

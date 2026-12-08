@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import type { CliBinary } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { AgentRuntime, RuntimeImage, RuntimeRunParams } from "../local-cli/runtime.js";
 import { AppServerExited, startAppServer } from "./app-server.js";
 import { CodexEvents } from "./events.js";
 
@@ -19,6 +19,13 @@ const activeTurns = new WeakMap<object, {
   request: ReturnType<typeof startAppServer>["request"];
 }>();
 
+function promptInput(message: string, images?: RuntimeImage[]) {
+  return [
+    { type: "text", text: message },
+    ...(images ?? []).map(({ mimeType, data }) => ({ type: "image", url: `data:${mimeType};base64,${data}` })),
+  ];
+}
+
 export const steerCodex: NonNullable<AgentRuntime["steer"]> = async (handle, message, images) => {
   const turn = activeTurns.get(handle as object);
   if (!turn) return "rejected";
@@ -26,10 +33,7 @@ export const steerCodex: NonNullable<AgentRuntime["steer"]> = async (handle, mes
     const result = await turn.request<{ turnId: string }>("turn/steer", {
       threadId: turn.threadId,
       expectedTurnId: turn.turnId,
-      input: [
-        { type: "text", text: message },
-        ...(images ?? []).map(({ mimeType, data }) => ({ type: "image", url: `data:${mimeType};base64,${data}` })),
-      ],
+      input: promptInput(message, images),
     });
     return result?.turnId === turn.turnId ? "accepted" : "rejected";
   } catch {
@@ -153,7 +157,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
     threadId = started.thread.id;
     modelUsed = started.model;
     const accepted = await server.request<{ turn: { id: string } }>("turn/start", {
-      threadId, input: [{ type: "text", text: input }], cwd, model, effort,
+      threadId, input: promptInput(input, params.images), cwd, model, effort,
       approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" },
     });
     turnId = accepted.turn.id;

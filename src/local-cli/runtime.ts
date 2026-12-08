@@ -25,12 +25,13 @@ export type RuntimeAgent = {
 };
 
 type FileAttachment = { path: string; mimeType: string; filename?: string; size?: number };
-export type RuntimeSteerImage = {
+export type RuntimeImage = {
   type: "image";
   mimeType: string;
   /** Base64 image bytes without a data URL prefix. */
   data: string;
 };
+export type RuntimeSteerImage = RuntimeImage;
 type ToolView = { server: string; tool: string; resourceUri: string };
 type ToolViewReference = ToolView & {
   recordId: string;
@@ -89,6 +90,12 @@ export type RuntimeRunParams = {
   message: string;
   nudge?: string;
   attachments?: FileAttachment[];
+  /**
+   * Inline base64 image blocks from newly consumed user inputs in this Durable turn.
+   * `undefined` when there are none. `message` still includes `Image: <filename>\nPath: <path>`
+   * so runtimes without inline image support can ignore this field and use the file path.
+   */
+  images?: RuntimeImage[];
   model?: Model;
   thinkLevel?: string;
   context?: unknown;

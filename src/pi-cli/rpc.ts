@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CliInput } from "../local-cli/process.js";
-import type { RuntimeSteerImage } from "../local-cli/runtime.js";
+import type { RuntimeImage, RuntimeSteerImage } from "../local-cli/runtime.js";
 
 const response = z.object({
   type: z.literal("response"),
@@ -28,9 +28,9 @@ export class PiRpcTurn {
 
   constructor(private readonly onReady: () => void, private readonly signal: AbortSignal) {}
 
-  start(stdin: CliInput, message: string) {
+  start(stdin: CliInput, message: string, images?: RuntimeImage[]) {
     this.stdin = stdin;
-    stdin.write(JSON.stringify({ id: "prompt", type: "prompt", message }));
+    stdin.write(JSON.stringify({ id: "prompt", type: "prompt", message, ...(images?.length ? { images } : {}) }));
   }
 
   async steer(message: string, images?: RuntimeSteerImage[]): Promise<SteerResult> {

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createClaudeCodeExtension } from "../index.js";
+import { bluePng, redPng } from "../../__tests__/fixtures/inline-images.js";
 import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 
@@ -631,4 +632,54 @@ emit({ type: "result", result: "Done." });
     { type: "tool_result", id: "file-1", name: "send_file", view: reference, content: "File sent to user", isError: false },
     { type: "tool_result", id: "other-1", name: "mcp__notes__read", content: "Six pears", isError: false },
   ]);
+});
+
+test.each([
+  { name: "one image", data: [redPng] },
+  { name: "two images", data: [redPng, bluePng] },
+  { name: "omitted images", data: undefined },
+  { name: "empty images", data: [] },
+  { name: "an image after E2BIG and a missing session", data: [redPng], retry: true },
+])("sends the Claude normal prompt with $name", async ({ data, retry }) => {
+  await fakeClaude(`
+    fs.appendFileSync("image-attempts.jsonl", JSON.stringify({ args, input }) + "\\n");
+    if (args.includes("--resume")) {
+      console.error("No conversation found with session ID: session-gone");
+      process.exitCode = 1;
+    } else {
+      emit({ type: "result", result: "Done." });
+    }
+  `);
+  const { runtime, params, sessionMeta } = await setup();
+  if (retry) {
+    sessionMeta.set("cliSession", { runtime: "claude-code", id: "session-gone" });
+    params.host.systemPrompt = async () => ({ text: "x".repeat(2_000_000) });
+  }
+  const images = data?.map((bytes) => ({ type: "image" as const, mimeType: "image/png", data: bytes }));
+  expect(await runtime.run({ ...params, ...(images === undefined ? {} : { images }) }))
+    .toMatchObject({ text: expect.stringMatching(/Done\.$/) });
+  const attempts = (await readFile(join(dir, "image-attempts.jsonl"), "utf8"))
+    .trimEnd().split("\n").map((line) => JSON.parse(line));
+  expect(attempts).toHaveLength(retry ? 2 : 1);
+  for (const [index, { args, input }] of attempts.entries()) {
+    expect(args).toEqual([
+      "--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+      ...(data?.length ? ["--input-format", "stream-json"] : []),
+      "--permission-mode", "bypassPermissions", "--system-prompt-snapshot", "off",
+      ...(retry && index === 0 ? ["--resume", "session-gone"] : []),
+      ...(retry ? ["--append-system-prompt-file", expect.stringMatching(/prompt\.txt$/)] : ["--append-system-prompt", "System instructions"]),
+    ]);
+    if (!data?.length) {
+      expect(input).toBe("  [Ada]\nSay hello.\n");
+    } else {
+      const [line, end, ...rest] = input.split("\n");
+      expect([end, rest]).toEqual(["", []]);
+      expect(JSON.parse(line)).toEqual({
+        type: "user", message: { role: "user", content: [
+          { type: "text", text: "  [Ada]\nSay hello.\n" },
+          ...data.map((bytes) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: bytes } })),
+        ] },
+      });
+    }
+  }
 });

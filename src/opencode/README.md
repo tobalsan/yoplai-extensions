@@ -29,6 +29,8 @@ Yoplai searches the gateway's PATH and then the login shell's PATH. Set **Binary
 
 ## Runs and permissions
 
+OpenCode 2.4.5 supports inline images on normal turns. The runtime sends the text prompt with attachment paths when OpenCode does not advertise ACP image support.
+
 - OpenCode runs directly on the gateway machine with full local tool permissions. Yoplai allows permission requests automatically and logs the tool title and choice.
 - Each chat keeps its OpenCode session across gateway restarts. A new chat or Durable thread fork starts a fresh OpenCode session.
 - OpenCode can call Yoplai tools such as enabled extensions, `send_file`, `skill_save`, and project tools through the gateway's runtime MCP bridge. Gateways with bridge-owned tool events show those calls by name and render files sent with `send_file`.

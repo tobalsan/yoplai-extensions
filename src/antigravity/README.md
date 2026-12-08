@@ -21,6 +21,8 @@ Yoplai searches the gateway's PATH and then the login shell's PATH. Set **Binary
 
 ## Runs and permissions
 
+Antigravity CLI 1.5.26 supports inline images on normal turns. The runtime sends the text prompt with attachment paths when Antigravity does not advertise ACP image support.
+
 - Each Durable chat keeps its Antigravity session across gateway restarts. A new chat or thread fork starts a fresh session.
 - Antigravity receives Yoplai's system prompt when the session starts. With the Yoplai tool bridge enabled, a resumed session may keep its original prompt after a configuration change. Start a new chat to apply the updated prompt.
 - Antigravity runs tools directly on the gateway. Yoplai automatically allows ACP permission requests that offer an allow option and logs the tool title and choice.

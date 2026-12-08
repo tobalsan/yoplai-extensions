@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createPiCliExtension } from "../index.js";
+import { bluePng, redPng } from "../../__tests__/fixtures/inline-images.js";
 import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 
@@ -33,7 +34,7 @@ const reply = (text) => emit({ type: "message_end", message: {
   role: "assistant", provider: "fixture", model: "fixture-v1", stopReason: "stop",
   content: [{ type: "text", text }],
 } });
-function run(input, lines) {
+function run(input, lines, prompt) {
   ${script}
 }
 if (args[1] === "rpc") {
@@ -42,7 +43,7 @@ if (args[1] === "rpc") {
     const prompt = JSON.parse(line);
     if (prompt.type !== "prompt" || typeof prompt.id !== "string") process.exit(1);
     emit({ type: "response", command: "prompt", id: prompt.id, ...${JSON.stringify(promptResponse)} });
-    run(prompt.message, lines);
+    run(prompt.message, lines, prompt);
     if (lines.listenerCount("line") === 0) emit({ type: "agent_settled" });
   });
 } else {
@@ -589,4 +590,24 @@ test.each(["refuses", "exits"])("rejects a pending Pi steer when the CLI %s", as
     onSessionHandle(handle) { delivery = runtime.steer(handle, "Follow up"); },
   })).toEqual({ text: "" });
   expect(delivery && await delivery).toBe("rejected");
+});
+
+test.each([
+  { name: "one image", data: [redPng] },
+  { name: "two images", data: [redPng, bluePng] },
+  { name: "omitted images", data: undefined },
+  { name: "empty images", data: [] },
+])("sends the Pi normal prompt with $name", async ({ data }) => {
+  await fakePi(`
+    fs.writeFileSync("prompt.json", JSON.stringify(prompt));
+    reply("Done.");
+  `);
+  const { runtime, params } = await setup();
+  const images = data?.map((bytes) => ({ type: "image" as const, mimeType: "image/png", data: bytes }));
+  expect(await runtime.run({ ...params, ...(images === undefined ? {} : { images }) })).toEqual({ text: "Done." });
+  const command = JSON.parse(await readFile(join(dir, "prompt.json"), "utf8"));
+  expect(command).toEqual({
+    id: "prompt", type: "prompt", message: "Use bash to check the sample.",
+    ...(data?.length ? { images: data.map((bytes) => ({ type: "image", mimeType: "image/png", data: bytes })) } : {}),
+  });
 });

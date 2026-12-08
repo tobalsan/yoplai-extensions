@@ -7,7 +7,7 @@ import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeSteerImage } from "../local-cli/runtime.js";
 import { defineToolExtension } from "../tool-extension.js";
-import { AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
 
 const id = "opencode";
@@ -17,9 +17,8 @@ const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
-const initializeSchema = z.object({
+const initializeSchema = acpImageCapabilitiesSchema.extend({
   _meta: z.object({ steering: z.object({ supported: z.boolean().optional() }).optional() }).optional(),
-  agentCapabilities: z.object({ promptCapabilities: z.object({ image: z.boolean().optional() }).optional() }).optional(),
 });
 const steerResultSchema = z.object({ outcome: z.literal("injected") });
 type ExtensionConfig = { extensions?: Record<string, unknown> };
@@ -179,7 +178,8 @@ export function createOpenCodeExtension() {
         });
         acp = client;
         abortSignal.addEventListener("abort", stop, { once: true });
-        const initialized = initializeSchema.safeParse(await acp.initialize()).data;
+        const initialization = await acp.initialize();
+        const initialized = initializeSchema.safeParse(initialization).data;
         abortSignal.throwIfAborted();
         const sessionParams = { cwd, mcpServers: mcp ? [{
           type: "http", name: "yoplai", url: mcp.url,
@@ -226,7 +226,7 @@ export function createOpenCodeExtension() {
         if (model === "default" && typeof currentModel === "string") modelUsed = currentModel;
         promptSessionId = sessionId;
         const prompt = acp.request("session/prompt", {
-          sessionId, prompt: [{ type: "text", text: input }],
+          sessionId, prompt: acpPrompt(input, params.images, initialization),
         });
         if (initialized?._meta?.steering?.supported) {
           activeTurns.set(handle, { client, sessionId, image: initialized.agentCapabilities?.promptCapabilities?.image === true });

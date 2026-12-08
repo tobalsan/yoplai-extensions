@@ -21,6 +21,8 @@ Yoplai checks the gateway's PATH and then the login shell's PATH. Use **Binary p
 
 ## Permissions and sessions
 
+Grok CLI 1.0.106 supports inline images on normal turns. The runtime sends the text prompt with attachment paths when Grok does not advertise ACP image support.
+
 - Grok runs in full-auto mode with the gateway user's local permissions. It can execute commands and read or change files without asking. Use Grok with agents you trust to operate on that machine.
 - A Durable chat reuses its Grok session across turns and gateway restarts.
 - Grok can use Yoplai tools such as enabled extensions, `send_file`, and `skill_save` through the gateway's MCP bridge.
