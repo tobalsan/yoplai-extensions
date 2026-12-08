@@ -5,7 +5,7 @@ import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
 import { startAppServer } from "./app-server.js";
-import { runCodex } from "./run.js";
+import { runCodex, steerCodex } from "./run.js";
 
 const id = "codex";
 const displayName = "Codex";
@@ -39,7 +39,8 @@ export function createCodexExtension() {
     id,
     displayName,
     singleUserOnly: true,
-    capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: true, fullHistory: true },
+    capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
+    steer: steerCodex,
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
     validateAgentConfig(agent) {
       const path = readPath(agent);

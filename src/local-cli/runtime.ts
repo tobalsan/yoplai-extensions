@@ -25,6 +25,12 @@ export type RuntimeAgent = {
 };
 
 type FileAttachment = { path: string; mimeType: string; filename?: string; size?: number };
+export type RuntimeSteerImage = {
+  type: "image";
+  mimeType: string;
+  /** Base64 image bytes without a data URL prefix. */
+  data: string;
+};
 type ToolView = { server: string; tool: string; resourceUri: string };
 type ToolViewReference = ToolView & {
   recordId: string;
@@ -91,6 +97,7 @@ export type RuntimeRunParams = {
   host: RuntimeHost;
   onEvent(event: StreamEvent): void;
   onHistoryEvent(event: HistoryEvent): void;
+  onSessionHandle?: (handle: unknown) => void;
 };
 
 export type AgentRuntime = {
@@ -99,6 +106,7 @@ export type AgentRuntime = {
   singleUserOnly: boolean;
   capabilities: {
     queueWhileStreaming: boolean;
+    steering?: boolean;
     interrupt: boolean;
     toolEvents: boolean;
     fullHistory: boolean;
@@ -110,4 +118,5 @@ export type AgentRuntime = {
   /** Quota per model group; `undefined` when there is nothing to show. */
   quota?(signal?: AbortSignal): Promise<RuntimeQuota | undefined>;
   run(params: RuntimeRunParams): Promise<{ text: string; aborted?: boolean }>;
+  steer?(handle: unknown, message: string, images?: RuntimeSteerImage[]): Promise<"accepted" | "rejected">;
 };

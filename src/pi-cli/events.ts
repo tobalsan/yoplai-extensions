@@ -69,14 +69,8 @@ export class PiTurn {
     this.history({ type: type === "text" ? "assistant_text" : "assistant_thinking", text: data });
   }
 
-  accept(line: string) {
+  accept(value: unknown) {
     if (this.params.abortSignal.aborted) return;
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      return;
-    }
     const parsed = output.safeParse(value);
     if (!parsed.success) return;
     const event = parsed.data;

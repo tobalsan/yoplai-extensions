@@ -8,8 +8,9 @@ import { defineToolExtension } from "../tool-extension.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
+import type { AgentRuntime, RuntimeAgent, RuntimeModel, RuntimeSteerImage } from "../local-cli/runtime.js";
 import { PiTurn } from "./events.js";
+import { PiRpcTurn } from "./rpc.js";
 
 const id = "pi-cli";
 const displayName = "Pi CLI";
@@ -24,6 +25,7 @@ type ExtensionConfig = { extensions?: Record<string, unknown> };
 
 export function createPiCliExtension() {
   let host: { getConfig(): ExtensionConfig } | undefined;
+  const activeTurns = new WeakMap<object, PiRpcTurn>();
   const readPath = (agent?: RuntimeAgent) => {
     const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
     const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
@@ -43,7 +45,10 @@ export function createPiCliExtension() {
     id,
     displayName,
     singleUserOnly: true,
-    capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: true, fullHistory: true },
+    capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
+    async steer(handle, message, images?: RuntimeSteerImage[]) {
+      return activeTurns.get(handle as object)?.steer(message, images) ?? "rejected";
+    },
     resolveDisplayModel: (agent) => agent.model,
     validateAgentConfig(agent) {
       const path = readPath(agent);
@@ -110,7 +115,7 @@ export function createPiCliExtension() {
           type: "system_context", context: params.context, rendered: renderedContext, timestamp: Date.now(),
         });
       }
-      const args = ["--mode", "json", "--session-id", sessionId];
+      const args = ["--mode", "rpc", "--session-id", sessionId];
       const { provider, model } = params.model ?? params.agent.model;
       // The model picker saves this runtime's id as the provider and Pi's `<provider>/<model>` as the model.
       // A bare model ID keeps the earlier meaning: a Pi provider that happens to be named `pi-cli`.
@@ -119,6 +124,11 @@ export function createPiCliExtension() {
       if (params.thinkLevel && thinkingLevels.has(params.thinkLevel)) args.push("--thinking", params.thinkLevel);
 
       const turn = new PiTurn(params);
+      const handle = {};
+      const rpc = new PiRpcTurn(() => {
+        activeTurns.set(handle, rpc);
+        params.onSessionHandle?.(handle);
+      }, params.abortSignal);
       const dir = await mkdtemp(join(tmpdir(), "yoplai-pi-"));
       let result: Awaited<ReturnType<typeof runCli>>;
       try {
@@ -126,15 +136,24 @@ export function createPiCliExtension() {
         await writeFile(file, text, { mode: 0o600 });
         if (!savedSession) await params.host.sessionMeta.write("cliSession", { runtime: id, id: sessionId });
         result = await runCli(binary, [...args, "--append-system-prompt", file], {
-          cwd: params.workspaceDir, env: params.env, input, onLine: (line) => turn.accept(line), signal: params.abortSignal,
+          cwd: params.workspaceDir, env: params.env, signal: params.abortSignal,
+          onInput: (stdin) => rpc.start(stdin, input),
+          onLine(line) {
+            let event: unknown;
+            try { event = JSON.parse(line); } catch { return; }
+            rpc.accept(event);
+            turn.accept(event);
+          },
         });
       } finally {
+        rpc.exited();
+        activeTurns.delete(handle);
         await rm(dir, { recursive: true, force: true });
       }
       if (result.aborted) return { text: turn.text, aborted: true };
-      if (result.code !== 0 || result.errorCode || turn.failure) {
+      if (result.code !== 0 || result.errorCode || turn.failure || rpc.promptError) {
         const { code, errorCode, stderr } = result;
-        const diagnostic = turn.failure?.message;
+        const diagnostic = rpc.promptError ?? turn.failure?.message;
         if (signedOut.test(stderr) || (diagnostic && signedOut.test(diagnostic))) {
           throw new UserFacingError(`Pi CLI is not signed in: run \`${loginCommand}\` on this machine`);
         }

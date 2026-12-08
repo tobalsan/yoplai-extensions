@@ -105,7 +105,9 @@ if (method === "session/new" && process.cwd() !== ${JSON.stringify(await realpat
 test("streams the answer and returns only the final message while saving the new session", async () => {
   await fakeOpenCode();
   const { runtime, params, events, history, meta } = await setup();
-  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  const onSessionHandle = vi.fn();
+  expect(await runtime.run({ ...params, onSessionHandle })).toEqual({ text: "Hello!" });
+  expect(onSessionHandle).not.toHaveBeenCalled();
   expect(meta.get("cliSession")).toEqual({ runtime: "opencode", id: "fresh" });
   expect(events).toEqual([
     { type: "text", data: "Checking. " },
@@ -521,4 +523,74 @@ test("omits usage when only an empty usage_update arrives", async () => {
   expect(await runtime.run(params)).toEqual({ text: "" });
   expect(history.find(({ type }) => type === "meta")).toMatchObject({ type: "meta" });
   expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+});
+
+test("publishes an OpenCode handle after writing the prompt and forwards an image steer", async () => {
+  await fakeOpenCode(`
+    if (method === "initialize") {
+      reply({ _meta: { steering: { supported: true } }, agentCapabilities: { promptCapabilities: { image: true } } });
+      return;
+    }
+    if (method === "session/prompt") {
+      globalThis.promptId = id;
+      setTimeout(() => emit({ id, result: { stopReason: "end_turn" } }), 350);
+      return;
+    }
+    if (method === "_session/steering") {
+      if (!globalThis.promptId) return fail(-32602, "No running prompt");
+      reply({ outcome: "injected" });
+      update({ sessionUpdate: "user_message_chunk", content: params.prompt[0] });
+      chunk("answer", "Steered answer");
+    }
+  `);
+  const { runtime, params, events } = await setup();
+  let activeHandle: unknown;
+  let delivery: Promise<string> | undefined;
+  expect(runtime.capabilities).toMatchObject({ steering: true });
+  const result = await runtime.run({
+    ...params,
+    onSessionHandle(handle) {
+      activeHandle = handle;
+      delivery = runtime.steer?.(handle, "Image instructions\n", [{ type: "image", mimeType: "image/png", data: "aW1n" }]);
+    },
+  });
+  expect(delivery && await delivery).toBe("accepted");
+  expect(result).toEqual({ text: "Steered answer" });
+  expect(events).toEqual([{ type: "text", data: "Steered answer" }]);
+  expect((await requests()).slice(2)).toMatchObject([
+    { method: "session/prompt" },
+    { method: "_session/steering", params: { sessionId: "fresh", prompt: [
+      { type: "text", text: "Image instructions\n" },
+      { type: "image", mimeType: "image/png", data: "aW1n" },
+    ] } },
+  ]);
+  expect(await runtime.steer?.(activeHandle, "Too late")).toBe("rejected");
+});
+
+test.each(["no image support", "ACP error", "promptRequired"])("rejects OpenCode steering on %s", async (scenario) => {
+  await fakeOpenCode(`
+    if (method === "initialize") {
+      reply({ _meta: { steering: { supported: true } }, agentCapabilities: { promptCapabilities: {
+        image: ${scenario !== "no image support"},
+      } } });
+      return;
+    }
+    if (method === "_session/steering") {
+      if (${JSON.stringify(scenario)} === "ACP error") fail(-32602, "Rejected content");
+      else reply({ outcome: "promptRequired", reason: "noRunningTurn" });
+    }
+  `);
+  const { runtime, params } = await setup();
+  let delivery: Promise<string> | undefined;
+  await runtime.run({
+    ...params,
+    onSessionHandle(handle) {
+      const images = scenario === "promptRequired" ? undefined : [{ type: "image" as const, mimeType: "image/png", data: "aW1n" }];
+      delivery = runtime.steer(handle, "Follow up", images);
+    },
+  });
+  expect(delivery && await delivery).toBe("rejected");
+  expect((await requests()).filter(({ method }) => method === "_session/steering")).toHaveLength(
+    scenario === "no image support" ? 0 : 1,
+  );
 });
