@@ -9,6 +9,7 @@
 
 ### Added
 
+- MCP: a server without dynamic client registration (Slack, HubSpot, Google) can be added with an OAuth app from the UI. `POST /mcp/servers` answers 422 `oauth_client_required` with the redirect URL, then accepts `oauth: { clientId, clientSecret? }` and saves the entry only after a good sign-in. The client secret goes to the agent `.env` through the host `updateAgentEnv` hook (`mcp.json` keeps `${MCP_<SERVER>_CLIENT_SECRET}`); `GET /mcp/oauth/status` reports `failedAttempts`, and `GET /mcp/servers/config` returns `oauthRedirectUri` (ALG-948).
 - The Claude Code model list comes from the installed CLI, so new models such as Fable appear without a release, with full names such as "Claude Sonnet 5.5" (ALG-949).
 - The six local CLI runtimes report the last model call's token usage on the `meta` history event, so the gateway can size CLI sessions without the `chars / 4` estimate (ALG-945).
 - Antigravity reports its quota per model group through a new optional `quota()` runtime hook, so the nav rail can show Antigravity rings (ALG-936).

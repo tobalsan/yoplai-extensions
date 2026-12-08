@@ -97,11 +97,41 @@ export interface PendingOAuthFlow {
   createdAt: number;
   client: OAuthClientInformationFull;
   clientSource?: "cimd";
+  /** Runs after the code exchange succeeded and before the grant is stored; a throw fails the flow. */
+  persist?: () => Promise<void>;
+}
+
+/** The server has no dynamic client registration and the entry has no OAuth app: the user must supply one. */
+export class OAuthClientRequiredError extends Error {
+  constructor() {
+    super("OAuth server does not support dynamic client registration; set oauth.clientId (and oauth.clientSecret if the provider requires one) on this server in mcp.json");
+    this.name = "OAuthClientRequiredError";
+  }
+}
+
+export type FailureKind = "client" | "redirect" | "other";
+export interface FailedAttempt { url: string; kind: FailureKind; at: number }
+
+/** Provider callback `error` codes and SDK exchange errors, mapped to the field the user must fix. Never keeps provider text. */
+function classifyFailure(error: unknown): FailureKind {
+  if (typeof error === "string") {
+    if (error === "invalid_client" || error === "unauthorized_client") return "client";
+    if (error === "redirect_uri_mismatch" || error === "invalid_redirect_uri") return "redirect";
+    return "other";
+  }
+  if (!(error instanceof Error)) return "other";
+  const code = "errorCode" in error && typeof error.errorCode === "string" ? error.errorCode : undefined;
+  if (error.name === "InvalidClientError" || error.name === "UnauthorizedClientError" || code === "invalid_client" || code === "unauthorized_client") return "client";
+  if (code === "redirect_uri_mismatch" || code === "invalid_redirect_uri" || /redirect[_ ]?uri/i.test(error.message)) return "redirect";
+  return "other";
 }
 
 export class McpOAuthFlowError extends Error {
   constructor(error: unknown, readonly flow: PendingOAuthFlow) {
-    super(error instanceof Error ? error.message : "OAuth connection failed", { cause: error });
+    // A provider can echo the rejected client secret in its error text; it must not reach the callback page.
+    const secret = flow.client.client_secret;
+    const message = error instanceof Error ? error.message : "OAuth connection failed";
+    super(secret ? message.split(secret).join("[redacted]") : message, { cause: error });
   }
 }
 
@@ -137,6 +167,8 @@ export class McpOAuthStore {
   private readonly pending = new Map<string, PendingOAuthFlow>();
   private readonly refreshes = new Map<string, Promise<McpTokenResult>>();
   private readonly accountLookups = new Map<string, Promise<string | undefined>>();
+  private readonly failures = new Map<string, FailedAttempt & { agent: string; scope: CredentialScope }>();
+  private lastFailureAt = 0;
 
   constructor(private readonly dataDir: string, private readonly redirectUri: string, private readonly credentials?: ScopedCredentials, private readonly identify?: ServerIdentityResolver, private readonly clientMetadataUrl?: string) {}
 
@@ -279,8 +311,32 @@ export class McpOAuthStore {
     return undefined;
   }
 
-  async begin(agent: string, server: string, url: string, staticClient?: McpStaticOAuthClient, scope: CredentialScope = TEAM, onComplete?: (targetId: string) => Promise<void>, actor?: AuditActor, returnTo?: string): Promise<{ state: string; authorizationUrl: string }> {
+  private failureKey(agent: string, url: string, scope: CredentialScope): string {
+    return JSON.stringify([agent, identityOf({ url }), scope]);
+  }
+
+  private recordFailure(flow: PendingOAuthFlow, kind: FailureKind): void {
+    this.lastFailureAt = Math.max(Date.now(), this.lastFailureAt + 1);
+    this.failures.set(this.failureKey(flow.agent, flow.url, flow.scope), { agent: flow.agent, scope: flow.scope, url: flow.url, kind, at: this.lastFailureAt });
+  }
+
+  /** The last failed sign-in per server URL for one agent and credential scope. */
+  failedAttempts(agent: string, scope: CredentialScope): FailedAttempt[] {
+    return [...this.failures.values()]
+      .filter((entry) => entry.agent === agent && JSON.stringify(entry.scope) === JSON.stringify(scope))
+      .map(({ url, kind, at }) => ({ url, kind, at }));
+  }
+
+  /** Ends a flow the provider answered with an error and keeps what kind of failure it was. */
+  fail(state: string, providerError?: string): PendingOAuthFlow | undefined {
+    const flow = this.cancel(state);
+    if (flow) this.recordFailure(flow, classifyFailure(providerError));
+    return flow;
+  }
+
+  async begin(agent: string, server: string, url: string, staticClient?: McpStaticOAuthClient, scope: CredentialScope = TEAM, onComplete?: (targetId: string) => Promise<void>, actor?: AuditActor, returnTo?: string, persist?: () => Promise<void>): Promise<{ state: string; authorizationUrl: string }> {
     if (!this.credentials) throw new Error("The host scoped credential store is unavailable");
+    this.failures.delete(this.failureKey(agent, url, scope));
     const info = await discoverOAuthServerInfo(url, { fetchFn: oauthFetch });
     const preRegistered = staticClient;
     const identity = { url, clientId: staticClient?.clientId };
@@ -289,7 +345,7 @@ export class McpOAuthStore {
     const cimdCandidate = info.authorizationServerMetadata?.client_id_metadata_document_supported === true && this.clientMetadataUrl;
     const cimd = !preRegistered && !reusableClient && cimdCandidate ? await this.reachableClientMetadataUrl() : undefined;
     if (!preRegistered && !info.authorizationServerMetadata?.registration_endpoint && !(cimd || (cimdCandidate && reusableClient))) {
-      throw new Error("OAuth server does not support dynamic client registration; set oauth.clientId (and oauth.clientSecret if the provider requires one) on this server in mcp.json");
+      throw new OAuthClientRequiredError();
     }
     const clientSource = cimd ? "cimd" as const : undefined;
     // MCP scope selection: without a configured list, request every scope the resource advertises (some servers reject an empty scope).
@@ -317,7 +373,7 @@ export class McpOAuthStore {
       auth.authorizationUrl.searchParams.set("access_type", "offline");
       auth.authorizationUrl.searchParams.set("prompt", "consent");
     }
-    this.pending.set(state, { returnTo, actor, onComplete, scope, agent, server, url, identity, codeVerifier: auth.codeVerifier, createdAt: Date.now(), client, clientSource });
+    this.pending.set(state, { returnTo, actor, onComplete, scope, agent, server, url, identity, codeVerifier: auth.codeVerifier, createdAt: Date.now(), client, clientSource, ...(persist ? { persist } : {}) });
     return { state, authorizationUrl: auth.authorizationUrl.toString() };
   }
 
@@ -335,11 +391,16 @@ export class McpOAuthStore {
       const tokens = await exchangeAuthorization(info.authorizationServerUrl, { metadata: info.authorizationServerMetadata, clientInformation: pending.client, fetchFn: oauthFetch, authorizationCode: code, codeVerifier: pending.codeVerifier, redirectUri: this.redirectUri, resource: new URL(pending.url) });
       const issuedAt = new Date().toISOString();
       const account = await resolveAccountLabel({ serverUrl: pending.url, authorizationServerUrl: info.authorizationServerUrl, tokens });
+      await pending.persist?.();
       await this.write(pending.agent, pending.server, { client: pending.client, ...(pending.clientSource ? { clientSource: pending.clientSource } : {}), tokens, issuedAt, connectedAt: new Date().toISOString(), authorizationServerUrl: info.authorizationServerUrl, expiresAt: expiry(tokens), state: "connected", identity: identityOf(pending.identity), ...(account ? { account } : {}) }, pending.scope, pending.identity);
       onConnected?.(pending);
+      this.failures.delete(this.failureKey(pending.agent, pending.url, pending.scope));
       await pending.onComplete?.(pending.server);
       return pending;
-    } catch (error) { throw new McpOAuthFlowError(error, pending); }
+    } catch (error) {
+      this.recordFailure(pending, classifyFailure(error));
+      throw new McpOAuthFlowError(error, pending);
+    }
   }
 
   /** Resolves and persists the account label of a connection that predates it; one attempt per credential per process, waiting at most `waitMs`. */
