@@ -21,7 +21,7 @@ const AUTH = "https://auth.slack.test";
 const REDIRECT = "http://localhost:4000/api/mcp/oauth/callback";
 const SECRET = "xoxs-invented-secret-1";
 
-type Provider = { token: () => Response; authMetadata?: Record<string, unknown> };
+type Provider = { token: () => Response; authMetadata?: Record<string, unknown>; siteIcon?: boolean | "stalled" };
 
 /** A fake OAuth provider without dynamic client registration. */
 function fakeProvider(provider: Partial<Provider> = {}) {
@@ -35,6 +35,9 @@ function fakeProvider(provider: Partial<Provider> = {}) {
       tokenRequests.push(`${String(init?.body)} ${new Headers(init?.headers).get("authorization") ?? ""}`);
       return (provider.token ?? (() => Response.json({ access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 3600 })))();
     }
+    if (provider.siteIcon === "stalled" && (url === "https://slack.test/" || url === "https://slack.test/favicon.ico")) return new Promise<Response>(() => {});
+    if (provider.siteIcon && url === "https://slack.test/") return new Response('<link rel="icon" href="/icon.gif">', { headers: { "content-type": "text/html" } });
+    if (provider.siteIcon && url === "https://slack.test/icon.gif") return new Response(Buffer.from("GIF89a"), { headers: { "content-type": "image/gif" } });
     return new Response(null, { status: 401 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -90,6 +93,33 @@ const stateOf = (authorizationUrl: string) => new URL(authorizationUrl).searchPa
 const add = (t: Awaited<ReturnType<typeof setup>>, body: Record<string, unknown> = {}, ctx: Parameters<typeof bodyContext>[2] = {}) => t.call("POST /mcp/servers", {}, { url: SERVER, credentialScope: "team", ...body }, ctx);
 
 describe("adding a server without dynamic client registration", () => {
+  it("shows the site icon in the 422 even when it was never looked up before", async () => {
+    fakeProvider({ siteIcon: true });
+    const t = await setup();
+    const answer = await add(t);
+    expect(answer).toMatchObject({ status: 422, body: { error: "oauth_client_required", iconUrl: "data:image/gif;base64,R0lGODlh" } });
+    await t.cleanup();
+  });
+
+  it("still answers 422 within 5 seconds, without an icon, when the site lookup stalls", async () => {
+    fakeProvider({ siteIcon: "stalled" });
+    const t = await setup();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = add(t);
+    let settled = false;
+    void pending.then(() => { settled = true; });
+    for (let waited = 0; !settled && waited < 5_600; waited += 100) {
+      await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(settled).toBe(true);
+    const answer = await pending;
+    vi.useRealTimers();
+    expect(answer).toMatchObject({ status: 422, body: { error: "oauth_client_required" } });
+    expect((answer as { body: Record<string, unknown> }).body).not.toHaveProperty("iconUrl");
+    await t.cleanup();
+  });
+
   it("answers 422 with the redirect URL and writes nothing", async () => {
     fakeProvider();
     const t = await setup();

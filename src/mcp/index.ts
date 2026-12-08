@@ -1026,7 +1026,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
         if (flow) oauth?.cancel(flow.state);
         if (error instanceof OAuthClientRequiredError) {
           const label = knownServer(server.url)?.title;
-          const iconUrl = await cardIcon(server.url, undefined, resolveIcon?.cached(server.url));
+          const iconUrl = await cardIcon(server.url, undefined, resolveIcon && withTimeout(resolveIcon(server.url), 5_000, "Icon lookup timed out").catch(() => resolveIcon?.cached(server.url)));
           return c.json({ error: "oauth_client_required", message: error.message, name, redirectUri: resolveOAuthRedirectUri(runtime!.getConfig()), ...(label ? { displayName: label } : {}), ...(iconUrl ? { iconUrl } : {}) }, 422);
         }
         return c.text(error instanceof Error ? error.message : "Unable to add MCP server", 400);
