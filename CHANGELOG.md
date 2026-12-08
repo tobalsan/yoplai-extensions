@@ -9,6 +9,7 @@
 
 ### Added
 
+- The Claude Code model list comes from the installed CLI, so new models such as Fable appear without a release, with full names such as "Claude Sonnet 5.5" (ALG-949).
 - The six local CLI runtimes report the last model call's token usage on the `meta` history event, so the gateway can size CLI sessions without the `chars / 4` estimate (ALG-945).
 - Antigravity reports its quota per model group through a new optional `quota()` runtime hook, so the nav rail can show Antigravity rings (ALG-936).
 - Add the OpenAI icon to the Codex catalog entry (ALG-927).

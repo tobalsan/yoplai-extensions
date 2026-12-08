@@ -19,6 +19,8 @@ model:
 reasoning: high
 ```
 
+The model picker asks the installed CLI for its models and falls back to a fixed list if it cannot.
+
 Omit `model` to use the CLI default. Supported effort values are `low`, `medium`, `high`, `xhigh`, and `max`. The available levels depend on your CLI and model. `off` and `minimal` leave the CLI default in effect.
 
 Yoplai searches the gateway's PATH, then the login shell's PATH. For a CLI installed elsewhere, open the Claude Code row in **Admin → Extensions** and set the optional **Binary path** to its absolute path. Clear the override to restore detection.
