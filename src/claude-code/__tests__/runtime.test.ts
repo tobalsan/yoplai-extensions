@@ -419,6 +419,12 @@ test("lists the models the installed CLI reports, with full names from resolvedM
   ]);
 });
 
+test("a CLI that reports only default lists only CLI default", async () => {
+  await fakeProbe(success([model("default", "Default (recommended)")]));
+  const { runtime } = await setup();
+  expect(await runtime.listModels()).toEqual([{ id: "default", label: "CLI default" }]);
+});
+
 test.each([
   ["a non-success response", `console.log(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: requestId, error: "no" } }));`],
   ["an empty model list", success([])],

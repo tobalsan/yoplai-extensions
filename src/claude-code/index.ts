@@ -140,13 +140,14 @@ export function createClaudeCodeExtension() {
               return;
             }
             if (!parsed.success || parsed.data.response.request_id !== requestId) return;
-            models = parsed.data.response.subtype === "success"
-              ? cliModels(parsed.data.response.response?.models ?? []) : [];
+            const entries = parsed.data.response.subtype === "success"
+              ? parsed.data.response.response?.models ?? [] : [];
+            if (entries.length) models = cliModels(entries);
             input?.end();
             controller.abort();
           },
         });
-        return models?.length ? [{ id: "default", label: "CLI default" }, ...models] : fallbackModels;
+        return models ? [{ id: "default", label: "CLI default" }, ...models] : fallbackModels;
       };
       try {
         return await Promise.race([probe().catch(() => fallbackModels), deadline]);
