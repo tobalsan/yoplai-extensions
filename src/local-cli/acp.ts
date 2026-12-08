@@ -1,6 +1,23 @@
 import { z } from "zod";
 import { redact } from "./errors.js";
 import { runCli, type CliBinary, type CliInput } from "./process.js";
+import type { RuntimeImage } from "./runtime.js";
+
+export const acpImageCapabilitiesSchema = z.object({
+  agentCapabilities: z.object({ promptCapabilities: z.object({ image: z.boolean().optional() }).optional() }).optional(),
+});
+
+function acpSupportsImages(initialized: unknown) {
+  const { data } = acpImageCapabilitiesSchema.safeParse(initialized);
+  return data?.agentCapabilities?.promptCapabilities?.image === true;
+}
+
+export function acpPrompt(text: string, images: RuntimeImage[] | undefined, initialized: unknown) {
+  return [
+    { type: "text", text },
+    ...(images?.length && acpSupportsImages(initialized) ? images : []),
+  ];
+}
 
 const packetSchema = z.object({
   jsonrpc: z.literal("2.0"),

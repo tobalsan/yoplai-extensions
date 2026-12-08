@@ -189,6 +189,21 @@ export function createClaudeCodeExtension() {
       const args = [
         "--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       ];
+      if (params.images?.length) {
+        args.push("--input-format", "stream-json");
+        input = JSON.stringify({
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              { type: "text", text: input },
+              ...params.images.map(({ mimeType, data }) => ({
+                type: "image", source: { type: "base64", media_type: mimeType, data },
+              })),
+            ],
+          },
+        }) + "\n";
+      }
       if (model !== "default") args.push("--model", model);
       if (params.thinkLevel && efforts.has(params.thinkLevel)) args.push("--effort", params.thinkLevel);
       args.push("--permission-mode", "bypassPermissions", "--system-prompt-snapshot", "off");

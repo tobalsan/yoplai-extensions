@@ -30,6 +30,8 @@ Set `extensions.pi-cli.path` in `yoplai.json` to select an executable. The same 
 
 ## Runs and permissions
 
+Pi CLI 1.8.0 accepts inline images on normal turns through RPC. Use a model with image support.
+
 - Use a single-user gateway on macOS or Linux. Pi runs directly on the host with full tool permissions in the agent's workspace and inherits the gateway environment.
 - Runs use Pi's `--mode rpc` and resume the same Pi session across gateway restarts. Pi stores sessions per workspace and shows them in `pi --resume`.
 - Mid-turn steering requires a Pi version with RPC steering support. Pi 1.8.0 supports text and image steers.

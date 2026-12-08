@@ -41,6 +41,8 @@ extensions:
 
 ## Runs and permissions
 
+Codex CLI 0.174.0 accepts inline images on normal turns through the app server.
+
 - Use a single-user gateway on macOS or Linux. Codex runs on the host with full access and automatic approvals. Model routing, fallback models, codemode, and tool deferral are Pi features.
 - Codex uses its own login, configuration, instructions, and MCP servers. The CLI inherits the gateway environment. Leave `OPENAI_API_KEY` unset to use a signed-in ChatGPT subscription.
 - A chat keeps its Codex thread across gateway restarts. A new session or Durable thread fork starts a fresh Codex thread. Codex 0.174.0 kept the initial developer instructions on resume in testing, so start a fresh thread to apply changes to those instructions.

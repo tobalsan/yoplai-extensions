@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { AcpError, AcpExited, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpPrompt, AcpError, AcpExited, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
@@ -265,7 +265,7 @@ export function createGrokExtension() {
         abortSignal.throwIfAborted();
         promptSessionId = sessionId;
         const prompted = promptSchema.parse(await acp.request("session/prompt", {
-          sessionId, prompt: [{ type: "text", text: input }],
+          sessionId, prompt: acpPrompt(input, params.images, initialized),
         }));
         stopReason = prompted.stopReason;
         const last = prompted._meta;

@@ -2,6 +2,7 @@ import { copyFile, chmod, mkdtemp, readFile, realpath, rm, writeFile } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { bluePng, redPng } from "../../__tests__/fixtures/inline-images.js";
 import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createCodexExtension } from "../index.js";
@@ -525,4 +526,27 @@ test.each(["error", "exit"])("rejects a text steer when Codex responds with %s",
   expect(delivery && await delivery).toBe("rejected");
   const request = (await calls(params.workspaceDir)).find(({ method }) => method === "turn/steer");
   expect(request?.params.input).toEqual([{ type: "text", text: "Follow up" }]);
+});
+
+test.each([
+  { name: "one image", red: true, blue: false },
+  { name: "two images", red: true, blue: true },
+  { name: "omitted images", red: undefined, blue: false },
+  { name: "empty images", red: false, blue: false },
+])("sends the Codex normal prompt with $name", async ({ red, blue }) => {
+  const { runtime, params, history } = await setup();
+  const images = [
+    ...(red ? [{ type: "image" as const, mimeType: "image/png", data: redPng }] : []),
+    ...(blue ? [{ type: "image" as const, mimeType: "image/png", data: bluePng }] : []),
+  ];
+  await runtime.run({ ...params, ...(red === undefined ? {} : { images }) });
+  const start = (await calls(params.workspaceDir)).find(({ method }) => method === "turn/start");
+  expect(start?.params.input).toEqual([
+    { type: "text", text: "Use the synthetic file tool." },
+    ...(red ? [{ type: "image", url: `data:image/png;base64,${redPng}` }] : []),
+    ...(blue ? [{ type: "image", url: `data:image/png;base64,${bluePng}` }] : []),
+  ]);
+  expect(history.find(({ type }) => type === "user")).toEqual({
+    type: "user", timestamp: expect.any(Number), text: "Use the synthetic file tool.", attachments: undefined,
+  });
 });

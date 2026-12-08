@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { z } from "zod";
-import { AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpPrompt, AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
@@ -194,7 +194,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       let failure: { error: unknown } | undefined;
       let diagnostics: Awaited<ReturnType<typeof client.close>>;
       try {
-        await client.initialize();
+        const initialized = await client.initialize();
         abortSignal.throwIfAborted();
         const sessionParams = {
           cwd,
@@ -244,7 +244,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
         if (typeof currentModel === "string") modelUsed = currentModel;
         promptSessionId = sessionId;
         ({ stopReason } = promptSchema.parse(await client.request("session/prompt", {
-          sessionId, prompt: [{ type: "text", text: input }],
+          sessionId, prompt: acpPrompt(input, params.images, initialized),
         })));
       } catch (error) {
         failure = { error };

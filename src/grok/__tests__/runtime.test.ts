@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as binaryDiscovery from "../../local-cli/binary.js";
+import { acpImageCases } from "../../__tests__/fixtures/inline-images.js";
 import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createGrokExtension } from "../index.js";
@@ -595,4 +596,20 @@ test.each([
   expect(await runtime.run(params)).toEqual({ text: "Hello!" });
   expect(history.find(({ type }) => type === "meta")).toMatchObject({ type: "meta" });
   expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
+});
+
+test.each(acpImageCases)("sends the ACP normal prompt with $name", async ({ capability, images, expectedImages }) => {
+  await fakeGrok(`
+    if (method === "initialize") {
+      reply(${JSON.stringify({ protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: capability } } })});
+      return;
+    }
+  `);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, ...(images === undefined ? {} : { images: structuredClone(images) }) })).toEqual({ text: "Hello!" });
+  const prompt = (await requests()).find(({ method }) => method === "session/prompt");
+  expect(prompt?.params).toEqual({
+    sessionId: "fresh",
+    prompt: [{ type: "text", text: "Say hello." }, ...expectedImages],
+  });
 });

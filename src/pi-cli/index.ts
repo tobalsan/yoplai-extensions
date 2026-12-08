@@ -137,7 +137,7 @@ export function createPiCliExtension() {
         if (!savedSession) await params.host.sessionMeta.write("cliSession", { runtime: id, id: sessionId });
         result = await runCli(binary, [...args, "--append-system-prompt", file], {
           cwd: params.workspaceDir, env: params.env, signal: params.abortSignal,
-          onInput: (stdin) => rpc.start(stdin, input),
+          onInput: (stdin) => rpc.start(stdin, input, params.images),
           onLine(line) {
             let event: unknown;
             try { event = JSON.parse(line); } catch { return; }

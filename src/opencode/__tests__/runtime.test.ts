@@ -2,6 +2,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { acpImageCases } from "../../__tests__/fixtures/inline-images.js";
 import { reportBackFixture } from "../../__tests__/fixtures/report-back.js";
 import type { HistoryEvent, RuntimeRunParams, StreamEvent } from "../../local-cli/runtime.js";
 import { createOpenCodeExtension } from "../index.js";
@@ -593,4 +594,20 @@ test.each(["no image support", "ACP error", "promptRequired"])("rejects OpenCode
   expect((await requests()).filter(({ method }) => method === "_session/steering")).toHaveLength(
     scenario === "no image support" ? 0 : 1,
   );
+});
+
+test.each(acpImageCases)("sends the ACP normal prompt with $name", async ({ capability, images, expectedImages }) => {
+  await fakeOpenCode(`
+    if (method === "initialize") {
+      reply(${JSON.stringify({ protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: capability } } })});
+      return;
+    }
+  `);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, ...(images === undefined ? {} : { images: structuredClone(images) }) })).toEqual({ text: "Hello!" });
+  const prompt = (await requests()).find(({ method }) => method === "session/prompt");
+  expect(prompt?.params).toEqual({
+    sessionId: "fresh",
+    prompt: [{ type: "text", text: "  Say hello.\n" }, ...expectedImages],
+  });
 });
