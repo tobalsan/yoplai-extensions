@@ -19,10 +19,10 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function fakeClaude(script: string, file = binary) {
+async function fakeClaude(script: string, file = binary, readInput = true) {
   await writeFile(file, `#!/usr/bin/env node
 const fs = require("node:fs");
-const input = fs.readFileSync(0, "utf8");
+const input = ${readInput ? 'fs.readFileSync(0, "utf8")' : '""'};
 const args = process.argv.slice(2);
 const emit = (event) => console.log(JSON.stringify(event));
 ${script}
@@ -371,6 +371,88 @@ emit({ type: "result", result: process.env.PATH });
   });
 });
 
+// Reads stdin by line (the probe waits for the reply before closing stdin) and answers the initialize request.
+async function fakeProbe(reply: string, file = binary) {
+  await fakeClaude(`
+if (process.env.PID_FILE) fs.writeFileSync(process.env.PID_FILE, String(process.pid));
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.request?.subtype !== "initialize") return;
+  const requestId = request.request_id;
+  ${reply}
+});
+`, file, false);
+}
+
+const model = (value: string, displayName: string, resolvedModel?: string) => ({
+  value, displayName, description: "free text", ...(resolvedModel ? { resolvedModel } : {}), supportsEffort: true,
+});
+const success = (models: unknown[]) =>
+  `console.log(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response: { models: ${JSON.stringify(models)} } } }));`;
+const fallbackModels = [
+  { id: "default", label: "CLI default" },
+  { id: "sonnet", label: "Sonnet" },
+  { id: "opus", label: "Opus" },
+  { id: "haiku", label: "Haiku" },
+  { id: "fable", label: "Fable" },
+];
+
+test("lists the models the installed CLI reports, with full names from resolvedModel", async () => {
+  await fakeProbe(success([
+    model("default", "Default (recommended)", "claude-opus-5-5"),
+    model("opus", "Opus", "claude-opus-5-5"),
+    model("claude-fable-5-2[1m]", "Fable", "claude-fable-5-2"),
+    model("sonnet", "Sonnet", "claude-sonnet-5-5"),
+    model("haiku", "Haiku", "claude-haiku-5-5-20261001"),
+    model("mystery", "Mystery"),
+    model("other", "Other", "gpt-x"),
+  ]));
+  const { runtime } = await setup();
+  expect(await runtime.listModels()).toEqual([
+    { id: "default", label: "CLI default" },
+    { id: "opus", label: "Claude Opus 5.5" },
+    { id: "claude-fable-5-2[1m]", label: "Claude Fable 5.2" },
+    { id: "sonnet", label: "Claude Sonnet 5.5" },
+    { id: "haiku", label: "Claude Haiku 5.5" },
+    { id: "mystery", label: "Mystery" },
+    { id: "other", label: "Other" },
+  ]);
+});
+
+test("a CLI that reports only default lists only CLI default", async () => {
+  await fakeProbe(success([model("default", "Default (recommended)")]));
+  const { runtime } = await setup();
+  expect(await runtime.listModels()).toEqual([{ id: "default", label: "CLI default" }]);
+});
+
+test.each([
+  ["a non-success response", `console.log(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: requestId, error: "no" } }));`],
+  ["an empty model list", success([])],
+  ["a malformed reply", `console.log("not json"); process.exit(0);`],
+  ["a non-zero exit", "process.exit(3);"],
+])("falls back to the fixed list on %s", async (_name, reply) => {
+  await fakeProbe(reply);
+  const { runtime } = await setup();
+  expect(await runtime.listModels()).toEqual(fallbackModels);
+});
+
+test("falls back when the CLI is missing", async () => {
+  const { runtime } = await setup({ path: join(dir, "nowhere") });
+  expect(await runtime.listModels()).toEqual(fallbackModels);
+});
+
+test("falls back after 5 s when the CLI never answers, and kills it", async () => {
+  const pidFile = join(dir, "pid");
+  vi.stubEnv("PID_FILE", pidFile);
+  await fakeProbe("");
+  const { runtime } = await setup();
+  const started = Date.now();
+  expect(await runtime.listModels()).toEqual(fallbackModels);
+  expect(Date.now() - started).toBeLessThan(6500);
+  const pid = Number(await readFile(pidFile, "utf8"));
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 4000 });
+}, 15000);
+
 test("reports the CLI's version and login state and advertises Claude model aliases", async () => {
   await fakeClaude(`
 if (args[0] === "--version") console.log("2.1.336 (Claude Code)");
@@ -382,12 +464,6 @@ if (args.join(" ") === "auth status") {
 `);
   const { runtime, params } = await setup();
   expect(runtime.resolveDisplayModel(params.agent)).toEqual({ provider: "claude-code", model: "default" });
-  expect(await runtime.listModels()).toEqual([
-    { id: "default", label: "CLI default" },
-    { id: "sonnet", label: "Sonnet" },
-    { id: "opus", label: "Opus" },
-    { id: "haiku", label: "Haiku" },
-  ]);
   expect(await runtime.status()).toEqual({
     installed: true, binaryPath: binary, version: "2.1.336", signedIn: true, loginCommand: "claude auth login",
   });

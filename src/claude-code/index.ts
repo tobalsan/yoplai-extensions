@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,8 +6,8 @@ import { z } from "zod";
 import { defineToolExtension } from "../tool-extension.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
-import { runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent } from "../local-cli/runtime.js";
+import { runCli, type CliInput } from "../local-cli/process.js";
+import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
 import { ClaudeTurn } from "./events.js";
 
 const id = "claude-code";
@@ -18,6 +19,41 @@ const efforts = new Set(["low", "medium", "high", "xhigh", "max"]);
 const configSchema = z.object({ path: z.string().optional() });
 const sessionSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const authStatusSchema = z.object({ loggedIn: z.boolean() });
+const controlResponseSchema = z.object({
+  type: z.literal("control_response"),
+  response: z.object({
+    subtype: z.string(),
+    request_id: z.string(),
+    response: z.object({
+      models: z.array(z.object({
+        value: z.string(), displayName: z.string(), resolvedModel: z.string().optional(),
+      })),
+    }).optional(),
+  }),
+});
+const fallbackModels: RuntimeModel[] = [
+  { id: "default", label: "CLI default" },
+  { id: "sonnet", label: "Sonnet" },
+  { id: "opus", label: "Opus" },
+  { id: "haiku", label: "Haiku" },
+  { id: "fable", label: "Fable" },
+];
+
+function fullName(resolvedModel: string | undefined) {
+  const match = resolvedModel?.match(/^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?$/);
+  return match ? `Claude ${match[1]![0]!.toUpperCase()}${match[1]!.slice(1)} ${match[2]}.${match[3]}` : undefined;
+}
+
+function cliModels(entries: { value: string; displayName: string; resolvedModel?: string | undefined }[]) {
+  const models = new Map<string, RuntimeModel>();
+  for (const entry of entries) {
+    if (entry.value !== "default" && !models.has(entry.value)) {
+      models.set(entry.value, { id: entry.value, label: fullName(entry.resolvedModel) ?? entry.displayName });
+    }
+  }
+  return [...models.values()];
+}
+
 type ExtensionConfig = { extensions?: Record<string, unknown> };
 
 export function createClaudeCodeExtension() {
@@ -73,12 +109,51 @@ export function createClaudeCodeExtension() {
       };
     },
     async listModels() {
-      return [
-        { id: "default", label: "CLI default" },
-        { id: "sonnet", label: "Sonnet" },
-        { id: "opus", label: "Opus" },
-        { id: "haiku", label: "Haiku" },
-      ];
+      const controller = new AbortController();
+      let timeout: NodeJS.Timeout | undefined;
+      const deadline = new Promise<RuntimeModel[]>((resolve) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          resolve(fallbackModels);
+        }, 5000);
+      });
+      const probe = async () => {
+        const binary = await resolveBinary(readPath());
+        if (!binary || controller.signal.aborted) return fallbackModels;
+        const requestId = randomUUID();
+        let models: RuntimeModel[] | undefined;
+        let input: CliInput | undefined;
+        await runCli(binary, ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"], {
+          signal: controller.signal,
+          onInput(stdin) {
+            input = stdin;
+            stdin.write(JSON.stringify({
+              type: "control_request", request_id: requestId, request: { subtype: "initialize" },
+            }));
+          },
+          onLine(line) {
+            if (models) return;
+            let parsed;
+            try {
+              parsed = controlResponseSchema.safeParse(JSON.parse(line));
+            } catch {
+              return;
+            }
+            if (!parsed.success || parsed.data.response.request_id !== requestId) return;
+            const entries = parsed.data.response.subtype === "success"
+              ? parsed.data.response.response?.models ?? [] : [];
+            if (entries.length) models = cliModels(entries);
+            input?.end();
+            controller.abort();
+          },
+        });
+        return models ? [{ id: "default", label: "CLI default" }, ...models] : fallbackModels;
+      };
+      try {
+        return await Promise.race([probe().catch(() => fallbackModels), deadline]);
+      } finally {
+        clearTimeout(timeout);
+      }
     },
     async run(params) {
       if (params.abortSignal.aborted) return { text: "", aborted: true };
