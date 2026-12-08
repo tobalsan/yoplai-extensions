@@ -380,6 +380,30 @@ describe("secret storage on the server page", () => {
     await t.cleanup();
   });
 
+  it("keeps a label edit made while a secret save waits on the .env write", async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const inHook = new Promise<void>((resolve) => { entered = resolve; });
+    const t = await setup({ mcp: { mcpServers: { slack: entry("${MCP_SLACK_CLIENT_SECRET}") } }, env: (dir) => {
+      const host = envHost(dir);
+      const inner = host.updateAgentEnv.getMockImplementation()!;
+      host.updateAgentEnv.mockImplementation(async (agent, patch) => { entered(); await gate; return inner(agent, patch); });
+      return host;
+    } });
+    const saving = save(t, { clientId: "cid-2", clientSecret: "new-secret-3" });
+    await inHook;
+    const labelling = t.call("POST /mcp/servers/label", { server: "slack" }, { displayName: "Team Slack" });
+    release();
+    expect(await labelling).toEqual({ ok: true });
+    expect(await saving).toMatchObject({ name: "slack" });
+    const slack = (await t.disk()).mcpServers.slack;
+    expect(slack.oauth.clientId).toBe("cid-2");
+    expect(slack.displayName).toBe("Team Slack");
+    expect(await t.env!.read()).toEqual({ MCP_SLACK_CLIENT_SECRET: "new-secret-3" });
+    await t.cleanup();
+  });
+
   it("gives two servers whose keys derive the same name different vars", async () => {
     const t = await setup({ mcp: { mcpServers: { "my-app": entry("${MCP_MY_APP_CLIENT_SECRET}"), my_app: entry() } } });
     await save(t, { clientId: "cid-1", clientSecret: "second" }, "my_app");

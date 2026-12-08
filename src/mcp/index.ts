@@ -1012,11 +1012,13 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
           return c.json({ server: { name, url: server.url, type: "http", auth: "oauth", state: "disconnected", readOnly: false }, authorizationUrl: flow.authorizationUrl });
         }
         if (!app && !await hasUsablePersonalGrant(agentId, name, scope, server.url) && await isOAuthServer(agentId, server, userId(c))) flow = await startFlow();
-        const root = readRawConfig(config.path);
-        const servers = root.mcpServers as Record<string, unknown>;
-        if (Object.hasOwn(servers, name)) throw new Error("MCP server name collision; retry adding the server");
-        servers[name] = { url: server.url, yoplaiManaged: true };
-        writeRawConfig(config.path, root);
+        await withConfigLock(agentId, async () => {
+          const root = readRawConfig(config.path);
+          const servers = root.mcpServers as Record<string, unknown>;
+          if (Object.hasOwn(servers, name)) throw new Error("MCP server name collision; retry adding the server");
+          servers[name] = { url: server.url, yoplaiManaged: true };
+          writeRawConfig(config.path, root);
+        });
         await resetManagers(agentId);
         audit({ ...actor(c), action: "mcp.server.add", agentId, targetType: "mcp", targetId: name, scope: scope.type, changes: [{ field: "mcpServers", secret: "set" }] });
         return c.json({ server: await serverCard(agentId, server, userId(c)), ...(flow ? { authorizationUrl: flow.authorizationUrl } : {}) });
@@ -1165,12 +1167,14 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
         const merged = mergedForAgent(config.agent, runtime!.getConfig());
         const server = merged?.all.servers.find((item) => item.name === name);
         if (!merged || !server || !merged.shared.has(name)) return c.text("Unknown shared MCP server", 404);
-        const root = readRawConfig(config.path);
-        const list = (Array.isArray(root.sharedServers) ? root.sharedServers : []).filter((item) => item !== name);
-        if (input.enabled) list.push(name);
-        root.sharedServers = list;
-        fs.mkdirSync(path.dirname(config.path), { recursive: true });
-        writeRawConfig(config.path, root);
+        await withConfigLock(agentId, async () => {
+          const root = readRawConfig(config.path);
+          const list = (Array.isArray(root.sharedServers) ? root.sharedServers : []).filter((item) => item !== name);
+          if (input.enabled) list.push(name);
+          root.sharedServers = list;
+          fs.mkdirSync(path.dirname(config.path), { recursive: true });
+          writeRawConfig(config.path, root);
+        });
         await resetManagers(agentId);
         audit({ ...actor(c), action: input.enabled ? "mcp.server.enable" : "mcp.server.disable", agentId, targetType: "mcp", targetId: name, scope: "team", changes: [{ field: "sharedServers", secret: input.enabled ? "set" : "removed" }] });
         return c.json({ server: await serverCard(agentId, server, userId(c), { enabled: input.enabled }) });
@@ -1218,12 +1222,16 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       catch { return c.text("Invalid JSON body", 400); }
       if (!isRecord(input)) return c.text("displayName or description is required", 400);
       try {
-        const root = readRawConfig(config.path);
-        const servers = root.mcpServers as Record<string, unknown>;
-        const entry = Object.hasOwn(servers, name) ? servers[name] : undefined;
-        if (!isRecord(entry)) return c.text("Unknown MCP server", 404);
-        applyLabel(entry, input);
-        writeRawConfig(config.path, root);
+        const missing = await withConfigLock(agentId, async () => {
+          const root = readRawConfig(config.path);
+          const servers = root.mcpServers as Record<string, unknown>;
+          const entry = Object.hasOwn(servers, name) ? servers[name] : undefined;
+          if (!isRecord(entry)) return true;
+          applyLabel(entry, input);
+          writeRawConfig(config.path, root);
+          return false;
+        });
+        if (missing) return c.text("Unknown MCP server", 404);
         audit({ ...actor(c), action: "mcp.server.update", agentId, targetType: "mcp", targetId: name, scope: "team", changes: [{ field: "label", secret: "set" }] });
         return c.json({ ok: true });
       } catch (error) {
