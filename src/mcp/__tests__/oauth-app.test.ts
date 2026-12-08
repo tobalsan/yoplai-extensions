@@ -93,30 +93,26 @@ const stateOf = (authorizationUrl: string) => new URL(authorizationUrl).searchPa
 const add = (t: Awaited<ReturnType<typeof setup>>, body: Record<string, unknown> = {}, ctx: Parameters<typeof bodyContext>[2] = {}) => t.call("POST /mcp/servers", {}, { url: SERVER, credentialScope: "team", ...body }, ctx);
 
 describe("adding a server without dynamic client registration", () => {
-  it("shows the site icon in the 422 even when it was never looked up before", async () => {
+  it("answers 422 at once with no icon request for a cold unknown host", async () => {
     fakeProvider({ siteIcon: true });
     const t = await setup();
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const before = fetchSpy.mock.calls.filter(([u]) => /slack\.test\/(favicon|icon|$)/.test(String(u instanceof Request ? u.url : u))).length;
     const answer = await add(t);
-    expect(answer).toMatchObject({ status: 422, body: { error: "oauth_client_required", iconUrl: "data:image/gif;base64,R0lGODlh" } });
+    const after = fetchSpy.mock.calls.filter(([u]) => /slack\.test\/(favicon|icon|$)/.test(String(u instanceof Request ? u.url : u))).length;
+    expect(answer).toMatchObject({ status: 422, body: { error: "oauth_client_required" } });
+    expect((answer as { body: Record<string, unknown> }).body).not.toHaveProperty("iconUrl");
+    expect(after).toBe(before);
     await t.cleanup();
   });
 
-  it("still answers 422 within 5 seconds, without an icon, when the site lookup stalls", async () => {
-    fakeProvider({ siteIcon: "stalled" });
+  it("brands the 422 for mcp.slack.com with the built-in icon and zero icon requests", async () => {
+    fakeProvider({ siteIcon: true });
     const t = await setup();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const pending = add(t);
-    let settled = false;
-    void pending.then(() => { settled = true; });
-    for (let waited = 0; !settled && waited < 5_600; waited += 100) {
-      await new Promise((resolve) => setImmediate(resolve));
-      await vi.advanceTimersByTimeAsync(100);
-    }
-    expect(settled).toBe(true);
-    const answer = await pending;
-    vi.useRealTimers();
-    expect(answer).toMatchObject({ status: 422, body: { error: "oauth_client_required" } });
-    expect((answer as { body: Record<string, unknown> }).body).not.toHaveProperty("iconUrl");
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const answer = await t.call("POST /mcp/servers", {}, { url: "https://mcp.slack.com/mcp", credentialScope: "team" });
+    expect(answer).toMatchObject({ status: 422, body: { error: "oauth_client_required", displayName: "Slack", iconUrl: expect.stringMatching(/^data:image\/svg\+xml/) } });
+    expect(fetchSpy.mock.calls.some(([u]) => /favicon|icon\.gif|^https:\/\/mcp\.slack\.com\/?$/.test(String(u instanceof Request ? u.url : u)))).toBe(false);
     await t.cleanup();
   });
 
