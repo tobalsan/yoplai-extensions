@@ -19,17 +19,35 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function fakePi(script: string, file = binary) {
+async function fakePi(
+  script: string,
+  file = binary,
+  promptResponse: { success: boolean; data?: { disposition: string }; error?: string } =
+    { success: true, data: { disposition: "started" } },
+) {
   await writeFile(file, `#!/usr/bin/env node
 const fs = require("node:fs");
-const input = fs.readFileSync(0, "utf8");
 const args = process.argv.slice(2);
 const emit = (event) => console.log(JSON.stringify(event));
 const reply = (text) => emit({ type: "message_end", message: {
   role: "assistant", provider: "fixture", model: "fixture-v1", stopReason: "stop",
   content: [{ type: "text", text }],
 } });
-${script}
+function run(input, lines) {
+  ${script}
+}
+if (args[1] === "rpc") {
+  const lines = require("node:readline").createInterface({ input: process.stdin });
+  lines.once("line", (line) => {
+    const prompt = JSON.parse(line);
+    if (prompt.type !== "prompt" || typeof prompt.id !== "string") process.exit(1);
+    emit({ type: "response", command: "prompt", id: prompt.id, ...${JSON.stringify(promptResponse)} });
+    run(prompt.message, lines);
+    if (lines.listenerCount("line") === 0) emit({ type: "agent_settled" });
+  });
+} else {
+  run();
+}
 `, { mode: 0o755 });
 }
 
@@ -164,7 +182,7 @@ reply("Done.");
   const file = invocation.args.at(-1);
   expect(invocation).toEqual({
     args: [
-      "--mode", "json", "--session-id", expect.stringMatching(/^[\da-f-]{36}$/),
+      "--mode", "rpc", "--session-id", expect.stringMatching(/^[\da-f-]{36}$/),
       "--model", "fixture/fixture-v1", "--thinking", "low", "--append-system-prompt", file,
     ],
     cwd: await realpath(dir),
@@ -185,7 +203,7 @@ reply("Done.");
   later.params.thinkLevel = "unknown";
   await later.runtime.run(later.params);
   const resumed = JSON.parse(await readFile(join(dir, "invocation.json"), "utf8"));
-  expect(resumed.args).toEqual(["--mode", "json", "--session-id", invocation.saved.id, "--append-system-prompt", expect.any(String)]);
+  expect(resumed.args).toEqual(["--mode", "rpc", "--session-id", invocation.saved.id, "--append-system-prompt", expect.any(String)]);
   expect(resumed.prompt).toBe("System instructions");
   await expect(readFile(resumed.args.at(-1))).rejects.toMatchObject({ code: "ENOENT" });
 });
@@ -264,16 +282,20 @@ setInterval(() => {}, 1000);
   await fakePi(`
 const { spawn } = require("node:child_process");
 spawn(process.execPath, ["-e", ${JSON.stringify(tool)}], { stdio: ["ignore", "inherit", "inherit"] });
+lines.on("line", () => {});
 process.on("SIGTERM", () => {});
 setInterval(() => {}, 1000);
 `);
   const { runtime, params, sessionMeta } = await setup();
   const controller = new AbortController();
+  let pending: Promise<string> | undefined;
   params.abortSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(4500)]);
+  params.onSessionHandle = (handle) => { pending = runtime.steer(handle, "Pending follow-up"); };
   params.onEvent = (event) => {
     if (event.type === "text") controller.abort();
   };
   expect(await runtime.run(params)).toEqual({ text: "Working...", aborted: true });
+  expect(pending && await pending).toBe("rejected");
   expect(sessionMeta.get("cliSession")).toEqual({ runtime: "pi-cli", id: expect.stringMatching(/^[\da-f-]{36}$/) });
   expect(await readFile(join(dir, "term"), "utf8")).toBe("received");
   const { leader, tool: child } = JSON.parse(await readFile(join(dir, "processes.json"), "utf8"));
@@ -404,6 +426,19 @@ end("stop", usage(150, 500, { cost: { input: 0.25, output: 0.5, cacheRead: 0.125
 });
 
 test.each([
+  { success: true, data: { disposition: "handled" } },
+  { success: false, error: "Prompt refused" },
+])("ends a Pi run without publishing a handle when prompt response is %j", async (response) => {
+  await fakePi('lines.on("line", () => {});', binary, response);
+  const { runtime, params } = await setup();
+  const onSessionHandle = vi.fn();
+  const result = runtime.run({ ...params, onSessionHandle, abortSignal: AbortSignal.timeout(1000) });
+  if (response.success) await expect(result).resolves.toEqual({ text: "" });
+  else await expect(result).rejects.toThrow("Pi CLI failed: Prompt refused");
+  expect(onSessionHandle).not.toHaveBeenCalled();
+});
+
+test.each([
   ["missing", "undefined"],
   ["malformed", JSON.stringify({ input: "many", output: 1 })],
 ])("omits usage on a call with %s usage, keeps its text, and the earlier call's usage stays", async (_name, usage) => {
@@ -427,4 +462,131 @@ emit({ type: "message_end", message: { role: "assistant", provider: "fixture", m
   const { runtime, params, history } = await setup();
   await runtime.run(params).catch(() => undefined);
   expect(metaUsages(history)).toEqual([undefined]);
+});
+
+test("acknowledges Pi text and image steers from RPC responses before returning the final reply", async () => {
+  await fakePi(`
+    let count = 0;
+    lines.on("line", (line) => {
+      const command = JSON.parse(line);
+      fs.appendFileSync("steers.jsonl", line + "\\n");
+      if (command.type !== "steer") process.exit(1);
+      emit({ id: command.id, type: "response", command: "steer", success: true, data: { disposition: "queued" } });
+      if (++count === 2) {
+        reply("Updated answer.");
+        emit({ type: "agent_settled" });
+      }
+    });
+    setTimeout(() => emit({ type: "agent_settled" }), 700).unref();
+  `);
+  const { runtime, params } = await setup();
+  let delivery: Promise<string[]> | undefined;
+  const onSessionHandle = vi.fn((handle: unknown) => {
+    delivery = Promise.all([
+      runtime.steer?.(handle, "  Change focus.\n") ?? "unavailable",
+      runtime.steer?.(handle, "Look at this.", [{ type: "image", mimeType: "image/png", data: "aW1n" }]) ?? "unavailable",
+    ]);
+  });
+  const result = await runtime.run({ ...params, onSessionHandle });
+  expect(onSessionHandle).toHaveBeenCalledTimes(1);
+  expect(delivery && await delivery).toEqual(["accepted", "accepted"]);
+  expect(result).toEqual({ text: "Updated answer." });
+  const written = (await readFile(join(dir, "steers.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  expect(written).toEqual([
+    { id: expect.any(String), type: "steer", message: "  Change focus.\n" },
+    { id: expect.any(String), type: "steer", message: "Look at this.", images: [
+      { type: "image", mimeType: "image/png", data: "aW1n" },
+    ] },
+  ]);
+});
+
+test.each([
+  ["queued", "rejected", ["steer", "clear_queue"]],
+  ["handled", "accepted", ["steer"]],
+])("settles a Pi steer acknowledged as %s after agent_settled before closing stdin", async (disposition, expected, commands) => {
+  await fakePi(`
+    lines.on("line", (line) => {
+      const command = JSON.parse(line);
+      fs.appendFileSync("rpc-order", command.type + "\\n");
+      if (command.type === "steer") {
+        reply("Final answer.");
+        emit({ type: "agent_settled" });
+        setTimeout(() => emit({
+          id: command.id, type: "response", command: "steer", success: true, data: { disposition: "${disposition}" },
+        }), 25);
+      }
+      if (command.type === "clear_queue") {
+        setTimeout(() => {
+          fs.appendFileSync("rpc-order", "clear response\\n");
+          emit({ id: command.id, type: "response", command: "clear_queue", success: true });
+        }, 25);
+      }
+    });
+    lines.on("close", () => fs.appendFileSync("rpc-order", "stdin closed\\n"));
+  `);
+  const { runtime, params } = await setup();
+  let activeHandle: unknown;
+  let delivery: Promise<string> | undefined;
+  let afterSettled: Promise<string> | undefined;
+  const result = await runtime.run({
+    ...params,
+    abortSignal: AbortSignal.timeout(2000),
+    onSessionHandle(handle) {
+      activeHandle = handle;
+      delivery = runtime.steer(handle, "Too close to the end");
+    },
+    onHistoryEvent(event) {
+      if (event.type === "turn_end") afterSettled = runtime.steer(activeHandle, "After settlement");
+    },
+  });
+  expect(result).toEqual({ text: "Final answer." });
+  expect(delivery && await delivery).toBe(expected);
+  expect(afterSettled && await afterSettled).toBe("rejected");
+  expect(await runtime.steer(activeHandle, "After exit")).toBe("rejected");
+  expect((await readFile(join(dir, "rpc-order"), "utf8")).trim().split("\n")).toEqual([
+    ...commands, ...(disposition === "queued" ? ["clear response"] : []), "stdin closed",
+  ]);
+});
+
+test("cancels headless Pi dialogs and leaves notifications unanswered", async () => {
+  await fakePi(`
+    let replies = 0;
+    lines.on("line", (line) => {
+      fs.appendFileSync("dialog-replies.jsonl", line + "\\n");
+      if (++replies === 4) {
+        reply("Continued.");
+        emit({ type: "agent_settled" });
+      }
+    });
+    emit({ type: "extension_ui_request", id: "notification", method: "notify" });
+    for (const method of ["select", "confirm", "input", "editor"]) {
+      emit({ type: "extension_ui_request", id: method, method });
+    }
+  `);
+  const { runtime, params } = await setup();
+  expect(await runtime.run({ ...params, abortSignal: AbortSignal.timeout(1000) })).toEqual({ text: "Continued." });
+  const written = (await readFile(join(dir, "dialog-replies.jsonl"), "utf8"))
+    .trim().split("\n").map((line) => JSON.parse(line));
+  expect(written).toEqual(["select", "confirm", "input", "editor"].map((id) => ({
+    type: "extension_ui_response", id, cancelled: true,
+  })));
+});
+
+test.each(["refuses", "exits"])("rejects a pending Pi steer when the CLI %s", async (scenario) => {
+  await fakePi(`
+    lines.on("line", (line) => {
+      const { id } = JSON.parse(line);
+      if (${JSON.stringify(scenario)} === "exits") process.exit(0);
+      emit({ id, type: "response", command: "steer", success: false, error: "Steer refused" });
+      emit({ type: "agent_settled" });
+    });
+  `);
+  const { runtime, params } = await setup();
+  let delivery: Promise<string> | undefined;
+  expect(await runtime.run({
+    ...params,
+    abortSignal: AbortSignal.timeout(1000),
+    onSessionHandle(handle) { delivery = runtime.steer(handle, "Follow up"); },
+  })).toEqual({ text: "" });
+  expect(delivery && await delivery).toBe("rejected");
 });

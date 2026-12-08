@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import type { CliBinary } from "../local-cli/process.js";
-import type { RuntimeRunParams } from "../local-cli/runtime.js";
+import type { AgentRuntime, RuntimeRunParams } from "../local-cli/runtime.js";
 import { AppServerExited, startAppServer } from "./app-server.js";
 import { CodexEvents } from "./events.js";
 
@@ -13,6 +13,29 @@ type ThreadResponse = { thread: { id: string }; model: string };
 type TurnFailure = { message?: string; codexErrorInfo?: unknown };
 type TurnStatus = { id?: string; status: string; error?: TurnFailure | null };
 type TurnNotification = { threadId?: string; turnId?: string; turn?: TurnStatus; error?: TurnFailure; willRetry?: boolean };
+const activeTurns = new WeakMap<object, {
+  threadId: string;
+  turnId: string;
+  request: ReturnType<typeof startAppServer>["request"];
+}>();
+
+export const steerCodex: NonNullable<AgentRuntime["steer"]> = async (handle, message, images) => {
+  const turn = activeTurns.get(handle as object);
+  if (!turn) return "rejected";
+  try {
+    const result = await turn.request<{ turnId: string }>("turn/steer", {
+      threadId: turn.threadId,
+      expectedTurnId: turn.turnId,
+      input: [
+        { type: "text", text: message },
+        ...(images ?? []).map(({ mimeType, data }) => ({ type: "image", url: `data:${mimeType};base64,${data}` })),
+      ],
+    });
+    return result?.turnId === turn.turnId ? "accepted" : "rejected";
+  } catch {
+    return "rejected";
+  }
+};
 
 function isUnauthorized(error?: TurnFailure | null) {
   const info = error?.codexErrorInfo;
@@ -47,10 +70,12 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
   if (renderedContext !== undefined) {
     events.history({ type: "system_context", context: params.context, rendered: renderedContext });
   }
+  const handle = {};
   let outcome: TurnStatus | undefined;
   let complete: (status: TurnStatus) => void = () => {};
   const completed = new Promise<TurnStatus>((resolve) => { complete = resolve; });
   const finish = (status: TurnStatus) => {
+    activeTurns.delete(handle);
     outcome = status;
     complete(status);
   };
@@ -133,6 +158,11 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
     });
     turnId = accepted.turn.id;
     interrupt();
+    if (!outcome && !abortSignal.aborted) {
+      activeTurns.set(handle, { threadId, turnId, request: server.request });
+      void server.closed.then(() => activeTurns.delete(handle));
+      params.onSessionHandle?.(handle);
+    }
     await params.host.sessionMeta.write("cliSession", { runtime: id, id: threadId });
     const result = await Promise.race([
       completed,
@@ -150,6 +180,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
       failed = { error };
     }
   } finally {
+    activeTurns.delete(handle);
     abortSignal.removeEventListener("abort", stop);
     clearTimeout(interruptDeadline);
     diagnostics = await server.close();

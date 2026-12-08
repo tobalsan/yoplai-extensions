@@ -105,8 +105,32 @@ lines.on("line", (line) => {
         break;
       }
       if (scenario.waitForInterrupt) break;
+      if (scenario.steer) {
+        approvalTimer = setTimeout(() => notify("turn/completed", { threadId: "thread-fixture", turn: { id: "turn-fixture", status: "completed" } }), 350);
+        break;
+      }
       notify("turn/completed", { threadId: "thread-fixture", turn: { id: "turn-fixture", status: "completed" } });
       break;
+    case "turn/steer": {
+      clearTimeout(approvalTimer);
+      if (scenario.steer === "exit") {
+        process.exit(1);
+      }
+      if (scenario.steer === "error") {
+        send({ id, error: { code: -32600, message: "no active turn to steer" } });
+        notify("turn/completed", { threadId: "thread-fixture", turn: { id: "turn-fixture", status: "completed" } });
+        break;
+      }
+      result(id, { turnId: "turn-fixture" });
+      const item = { id: "user-fixture", type: "userMessage", content: request.params.input };
+      const turn = { threadId: "thread-fixture", turnId: "turn-fixture" };
+      notify("item/started", { ...turn, item });
+      notify("item/completed", { ...turn, item });
+      notify("item/agentMessage/delta", { ...turn, itemId: "answer", delta: "Updated answer." });
+      notify("item/completed", { ...turn, item: { id: "answer", type: "agentMessage", text: "Updated answer." } });
+      notify("turn/completed", { threadId: "thread-fixture", turn: { id: "turn-fixture", status: "completed" } });
+      break;
+    }
     case "turn/interrupt":
       if (scenario.ignoreInterrupt) break;
       result(id, {});

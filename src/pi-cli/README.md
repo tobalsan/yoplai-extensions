@@ -31,6 +31,8 @@ Set `extensions.pi-cli.path` in `yoplai.json` to select an executable. The same 
 ## Runs and permissions
 
 - Use a single-user gateway on macOS or Linux. Pi runs directly on the host with full tool permissions in the agent's workspace and inherits the gateway environment.
-- Each chat resumes the same Pi session across gateway restarts. Pi stores sessions per workspace and shows them in `pi --resume`.
+- Runs use Pi's `--mode rpc` and resume the same Pi session across gateway restarts. Pi stores sessions per workspace and shows them in `pi --resume`.
+- Mid-turn steering requires a Pi version with RPC steering support. Pi 1.8.0 supports text and image steers.
+- The runtime cancels interactive dialogs once Pi is reading RPC input. A dialog opened by a `session_start` extension handler can still block startup.
 - Model routing and fallback models, codemode, managed skill selection, and web compaction require the built-in Pi SDK runtime.
 - `listModels()` reports Pi's available model IDs as `<provider>/<model>`, labeled `<provider> / <model>` because several providers can serve the same model. A model chosen in the model picker is saved with `provider: pi-cli` and Pi's full `<provider>/<model>` ID.

@@ -485,3 +485,44 @@ test.each([
   expect(history.flatMap((event) => event.type === "meta" ? [event.usage] : [])).toEqual([undefined]);
   expect(history.at(-1)).toMatchObject({ type: "turn_end" });
 });
+
+test("steers the started Codex turn with text and images without rendering the echoed user item", async () => {
+  const { runtime, params, stream } = await setup({ steer: "accept" });
+  let handle: unknown;
+  let delivery: Promise<string> | undefined;
+  const reply = await runtime.run({
+    ...params,
+    onSessionHandle(value) {
+      handle = value;
+      delivery = runtime.steer?.(value, "  Read this image.\n", [{ type: "image", mimeType: "image/png", data: "aW1n" }]);
+    },
+  });
+  expect(delivery && await delivery).toBe("accepted");
+  expect(reply).toEqual({ text: "Updated answer." });
+  expect(stream).toEqual([{ type: "text", data: "Updated answer." }]);
+  const requests = (await calls(params.workspaceDir)).filter(({ method }) => method?.startsWith("turn/"));
+  expect(requests.map(({ method }) => method)).toEqual(["turn/start", "turn/steer"]);
+  expect(requests[1].params).toEqual({
+    threadId: "thread-fixture",
+    expectedTurnId: "turn-fixture",
+    input: [
+      { type: "text", text: "  Read this image.\n" },
+      { type: "image", url: "data:image/png;base64,aW1n" },
+    ],
+  });
+  expect(await runtime.steer?.(handle, "Too late")).toBe("rejected");
+});
+
+test.each(["error", "exit"])("rejects a text steer when Codex responds with %s", async (steer) => {
+  const { runtime, params } = await setup({ steer });
+  let delivery: Promise<string> | undefined;
+  const run = runtime.run({
+    ...params,
+    onSessionHandle(handle) { delivery = runtime.steer(handle, "Follow up"); },
+  });
+  if (steer === "exit") await expect(run).rejects.toThrow("app-server exited");
+  else await expect(run).resolves.toEqual({ text: "" });
+  expect(delivery && await delivery).toBe("rejected");
+  const request = (await calls(params.workspaceDir)).find(({ method }) => method === "turn/steer");
+  expect(request?.params.input).toEqual([{ type: "text", text: "Follow up" }]);
+});
