@@ -407,8 +407,9 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
   }
 
   async function cardIcon(serverUrl: string | undefined, reported: string | undefined, favicon?: string | Promise<string | undefined>): Promise<string | undefined> {
-    const known = serverUrl && knownServer(serverUrl) ? dataIcon(await favicon) : undefined;
-    return known ?? dataIcon(reported) ?? dataIcon(await favicon);
+    const known = serverUrl ? knownServer(serverUrl) : undefined;
+    if (known) return dataIcon(await favicon) ?? dataIcon(reported) ?? dataIcon(known.iconUrl);
+    return dataIcon(reported) ?? dataIcon(await favicon);
   }
 
   async function serverCard(agentId: string, server: McpServerConfig, requesterUserId?: string, shared?: { enabled: boolean }, mode: "default" | "fast" | "status" = "default", refreshIcon = false) {
