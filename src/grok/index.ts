@@ -19,12 +19,28 @@ const hasApiKey = (key: string | undefined) => Boolean(key?.trim());
 const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const newSessionSchema = z.object({ sessionId: z.string().min(1) });
-// The top-level fields are the last model call; `_meta.usage` is a turn-wide sum and is not read.
-const tokens = z.number().optional().catch(undefined);
+const tokens = z.number().finite().optional().catch(undefined);
 const promptSchema = z.object({
   stopReason: z.string(),
-  _meta: z.object({ inputTokens: tokens, outputTokens: tokens, cachedReadTokens: tokens }).optional().catch(undefined),
+  _meta: z.object({
+    totalTokens: z.number().finite().positive().optional().catch(undefined),
+    inputTokens: tokens,
+    outputTokens: tokens,
+    cachedReadTokens: tokens,
+    usage: z.object({ inputTokens: tokens, modelCalls: tokens }).optional().catch(undefined),
+  }).optional().catch(undefined),
 });
+
+function promptUsage(meta: z.infer<typeof promptSchema>["_meta"]): ModelUsage | undefined {
+  if (meta?.totalTokens !== undefined) return modelUsage({ input: meta.totalTokens, output: 0 });
+  if (meta?.inputTokens === undefined || meta.inputTokens < 0) return undefined;
+  const turnInput = meta.usage?.inputTokens;
+  // Grok 2.0 repeats turn-wide input in both fields. Older Grok versions report distinct counts.
+  if ((meta.usage?.modelCalls ?? 1) > 1
+    && (turnInput === undefined || turnInput < 0 || meta.inputTokens === turnInput)) return undefined;
+  const cached = Math.max(meta.cachedReadTokens ?? 0, 0);
+  return modelUsage({ input: Math.max(meta.inputTokens - cached, 0), output: meta.outputTokens, cacheRead: cached });
+}
 const missingSession = z.object({ code: z.literal("FS_NOT_FOUND") });
 const authMethodsSchema = z.object({ authMethods: z.array(z.object({ id: z.string() })) });
 // Grok puts the cause of a generic JSON-RPC error in data: { message } or a plain string.
@@ -268,12 +284,7 @@ export function createGrokExtension() {
           sessionId, prompt: acpPrompt(input, params.images, initialized),
         }));
         stopReason = prompted.stopReason;
-        const last = prompted._meta;
-        // Grok's inputTokens includes the cached tokens.
-        const cached = Math.max(last?.cachedReadTokens ?? 0, 0);
-        if (typeof last?.inputTokens === "number" && last.inputTokens >= 0) {
-          usage = modelUsage({ input: Math.max(last.inputTokens - cached, 0), output: last.outputTokens, cacheRead: cached });
-        }
+        usage = promptUsage(prompted._meta);
       } catch (error) {
         failure = { error };
       } finally {
@@ -281,6 +292,9 @@ export function createGrokExtension() {
         clearTimeout(cancelDeadline);
         diagnostics = await acp.close();
         if (abortSignal.aborted) stopReason ??= "cancelled";
+        if (promptSessionId && (abortSignal.aborted || stopReason === "cancelled" || failure)) {
+          usage ??= modelUsage({ input: turn.latestContextTokens, output: 0 });
+        }
         turn.history({ type: "meta", provider: id, model: modelUsed, stopReason, usage });
         turn.history({ type: "turn_end" });
       }
