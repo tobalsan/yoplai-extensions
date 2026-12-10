@@ -28,7 +28,7 @@ async function fakeGrok(script = "", startup = "") {
   await writeFile(binary, `#!/usr/bin/env node
 const fs = require("node:fs");
 const emit = (packet) => console.log(JSON.stringify({ jsonrpc: "2.0", ...packet }));
-const update = (update) => emit({ method: "session/update", params: { sessionId: "fresh", update } });
+const update = (update, _meta) => emit({ method: "session/update", params: { sessionId: "fresh", update, _meta } });
 const chunk = (text, messageId) => update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
 fs.appendFileSync(${JSON.stringify(join(dir, "spawn.jsonl"))}, JSON.stringify({
   args: process.argv.slice(2), disableUpdater: process.env.GROK_DISABLE_AUTOUPDATER, pid: process.pid,
@@ -482,13 +482,45 @@ test("Stop cancels the session, returns partial text and kills an unresponsive G
     expect((await requests()).find(({ method }) => method === "session/cancel")).toMatchObject({
       params: { sessionId: "fresh" },
     });
-    expect(history.slice(-2)).toMatchObject([{ type: "meta", stopReason: "cancelled" }, { type: "turn_end" }]);
+    expect(history.slice(-2)).toMatchObject([{ type: "meta", stopReason: "cancelled", usage: undefined }, { type: "turn_end" }]);
     expect(() => process.kill(pid!, 0)).toThrow(/ESRCH/);
   } finally {
     if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* Already exited. */ } }
     await result;
   }
 }, 7_000);
+
+test.each(["cancelled", "failed"])("reports the latest valid live context size when the prompt is %s", async (outcome) => {
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      const commands = { sessionUpdate: "available_commands_update", availableCommands: [] };
+      update(commands, { totalTokens: 21347 });
+      update(commands, { totalTokens: 21438 });
+      update(commands, { totalTokens: "unknown" });
+      update(commands, { totalTokens: 0 });
+      update(commands);
+      chunk("Partial reply.");
+      ${outcome === "failed" ? 'fail(-32603, "Model unavailable");' : ""}
+      return;
+    }
+    if (method === "session/cancel") process.exit(0);
+  `);
+  const { runtime, params, history } = await setup();
+  const controller = new AbortController();
+  params.abortSignal = controller.signal;
+  params.onEvent = (event) => {
+    if (outcome === "cancelled" && event.type === "text") controller.abort();
+  };
+  if (outcome === "cancelled") {
+    await expect(runtime.run(params)).resolves.toEqual({ text: "Partial reply.", aborted: true });
+  } else {
+    await expect(runtime.run(params)).rejects.toThrow("Grok failed: Model unavailable");
+  }
+  expect(history.slice(-2)).toMatchObject([{
+    type: "meta", stopReason: outcome === "cancelled" ? "cancelled" : undefined,
+    usage: { input: 21_438, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 21_438 },
+  }, { type: "turn_end" }]);
+});
 
 test("reports a missing executable and redacts both ACP errors and the last five stderr lines", async () => {
   const { runtime, params, events } = await setup();
@@ -560,13 +592,44 @@ test("lists the advertised models from initialize alone and returns no rows if t
   expect(await runtime.listModels()).toEqual([]);
 });
 
-test("reports the last call's usage from _meta, with cached tokens split out, not the turn sum", async () => {
+test.each([
+  { totalTokens: 21_688, inputTokens: 85_593, outputTokens: 450, cachedReadTokens: 66_304, turnTotal: 86_043, expected: 21_688 },
+  { totalTokens: 58_000, inputTokens: 230_409, outputTokens: 900, cachedReadTokens: 180_000, turnTotal: 231_309, expected: 58_000 },
+])("reports the last-call context size from a four-call response with $inputTokens aggregate input", async ({
+  totalTokens, inputTokens, outputTokens, cachedReadTokens, turnTotal, expected,
+}) => {
+  const meta = {
+    totalTokens, inputTokens, outputTokens, cachedReadTokens,
+    usage: { inputTokens, outputTokens, totalTokens: turnTotal, cachedReadTokens, modelCalls: 4, numTurns: 4 },
+  };
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      update({ sessionUpdate: "available_commands_update", availableCommands: [] }, { totalTokens: 21347 });
+      chunk("Hello!");
+      reply({ stopReason: "end_turn", _meta: ${JSON.stringify(meta)} });
+      return;
+    }
+  `);
+  const { runtime, params, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  expect(history.slice(-2)).toMatchObject([{
+    type: "meta", stopReason: "end_turn",
+    usage: { input: expected, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: expected },
+  }, { type: "turn_end" }]);
+});
+
+test.each([
+  { scenario: "a distinct last call in a multi-call response", totalTokens: undefined, usage: { modelCalls: 3, inputTokens: 4300 } },
+  { scenario: "a single call with an invalid total", totalTokens: 0, usage: { modelCalls: 1, inputTokens: 1500 } },
+  { scenario: "an unreported call count", totalTokens: "unknown", usage: { inputTokens: 1500 } },
+  { scenario: "malformed nested usage", totalTokens: undefined, usage: "unknown" },
+])("splits cached tokens out of legacy usage for $scenario", async ({ totalTokens, usage }) => {
   await fakeGrok(`
     if (method === "session/prompt") {
       chunk("Hello!");
       reply({ stopReason: "end_turn", _meta: {
         inputTokens: 1500, outputTokens: 40, cachedReadTokens: 1200,
-        usage: { modelCalls: 3, inputTokens: 4300, outputTokens: 90, cachedReadTokens: 3500 },
+        totalTokens: ${JSON.stringify(totalTokens)}, usage: ${JSON.stringify(usage)},
       } });
       return;
     }
@@ -577,6 +640,29 @@ test("reports the last call's usage from _meta, with cached tokens split out, no
     type: "meta", provider: "grok",
     usage: { input: 300, output: 40, cacheRead: 1200, cacheWrite: 0, totalTokens: 1540 },
   });
+});
+
+test.each([
+  { scenario: "matching inputs", totalTokens: undefined, usage: { modelCalls: 4, inputTokens: 85_593 } },
+  { scenario: "missing nested input", totalTokens: -1, usage: { modelCalls: 4 } },
+  { scenario: "malformed nested input", totalTokens: "unknown", usage: { modelCalls: 4, inputTokens: "many" } },
+])("omits usage after a completed multi-call turn with $scenario", async ({ totalTokens, usage }) => {
+  await fakeGrok(`
+    if (method === "session/prompt") {
+      update({ sessionUpdate: "available_commands_update", availableCommands: [] }, { totalTokens: 21688 });
+      chunk("Hello!");
+      reply({ stopReason: "end_turn", _meta: {
+        inputTokens: 85593, outputTokens: 450, cachedReadTokens: 66304,
+        totalTokens: ${JSON.stringify(totalTokens)}, usage: ${JSON.stringify(usage)},
+      } });
+      return;
+    }
+  `);
+  const { runtime, params, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  expect(history.slice(-2)).toMatchObject([
+    { type: "meta", stopReason: "end_turn", usage: undefined }, { type: "turn_end" },
+  ]);
 });
 
 test.each([
